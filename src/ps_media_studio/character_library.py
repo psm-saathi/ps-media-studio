@@ -4,7 +4,7 @@ import shutil
 import sys
 import uuid
 from pathlib import Path
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QPixmap, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QFormLayout, QLabel, QPushButton, QListWidget, QLineEdit,
@@ -18,7 +18,7 @@ class CharacterLibrary(QMainWindow):
         super().__init__()
         ROOT.mkdir(parents=True, exist_ok=True)
         self.current = None
-        self.setWindowTitle('PS Media Studio | Character Library v0.5.0')
+        self.setWindowTitle('PS Media Studio | Character Library v0.5.1')
         self.resize(1150, 800)
         icon = Path(__file__).resolve().parents[2] / 'assets/branding/ps-media-studio-app-icon.ico'
         if icon.exists(): self.setWindowIcon(QIcon(str(icon)))
@@ -34,7 +34,7 @@ class CharacterLibrary(QMainWindow):
         self.fields = {}
         for key in FIELDS:
             w = QLineEdit(); self.fields[key] = w; form.addRow(key.title(), w)
-        self.refs = QListWidget(); self.refs.setMaximumHeight(100); rl.addWidget(QLabel('Reference images')); rl.addWidget(self.refs)
+        self.refs = QListWidget(); self.refs.setMaximumHeight(160); self.refs.setIconSize(QSize(64,64)); rl.addWidget(QLabel('Reference images')); rl.addWidget(self.refs)
         self.preview = QLabel('Select a reference image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumHeight(150); rl.addWidget(self.preview, 1)
         self.refs.currentTextChanged.connect(self.show_image)
         buttons = QHBoxLayout(); rl.addLayout(buttons)
@@ -73,7 +73,7 @@ class CharacterLibrary(QMainWindow):
         try:
             d=json.loads((ROOT/ident/'profile.json').read_text(encoding='utf-8')); self.current=ident
             for k,w in self.fields.items(): w.setText(str(d.get(k,'')))
-            self.prompt.setPlainText(d.get('prompt','')); self.refs.clear(); self.refs.addItems(d.get('images',[])); self.preview.clear()
+            self.prompt.setPlainText(d.get('prompt','')); self.refs.clear(); self.refs.addItems(d.get('images',[])); self.preview.clear(); self.refresh_thumbnails()
         except Exception as e: self.error(e)
     def create(self,d):
         ident=uuid.uuid4().hex; p=ROOT/ident; (p/'images').mkdir(parents=True); d=dict(d,id=ident); (p/'profile.json').write_text(json.dumps(d,ensure_ascii=False,indent=2),encoding='utf-8'); return ident
@@ -90,8 +90,13 @@ class CharacterLibrary(QMainWindow):
             try:
                 p=Path(value)
                 if QPixmap(str(p)).isNull(): raise ValueError('Invalid image: '+p.name)
-                name=uuid.uuid4().hex[:8]+'_'+p.name; shutil.copy2(p,ROOT/self.current/'images'/name); self.refs.addItem(name)
+                name=uuid.uuid4().hex[:8]+'_'+p.name; shutil.copy2(p,ROOT/self.current/'images'/name); self.refs.addItem(name); self.refresh_thumbnails()
             except Exception as e: self.error(e)
+    def refresh_thumbnails(self):
+        for i in range(self.refs.count()):
+            item=self.refs.item(i); pix=QPixmap(str(ROOT/self.current/'images'/Path(item.text()).name))
+            if not pix.isNull(): item.setIcon(QIcon(pix))
+        if self.refs.count(): self.refs.setCurrentRow(0)
     def show_image(self,name):
         if not self.current or not name: self.preview.clear(); return
         pix=QPixmap(str(ROOT/self.current/'images'/Path(name).name)); self.preview.setPixmap(pix.scaled(480,180,Qt.KeepAspectRatio,Qt.SmoothTransformation))

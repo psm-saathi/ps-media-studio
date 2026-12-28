@@ -13,11 +13,12 @@ class StoryboardWorkspace(QMainWindow):
         self.context = context
         self.key = None
         self.dirty = False
-        self.setWindowTitle('PS Media Studio | Storyboard v0.4.1')
+        self.setWindowTitle('PS Media Studio | Storyboard v0.5.1')
         self.resize(1300, 780)
         root = QWidget(); self.setCentralWidget(root); layout = QVBoxLayout(root)
         layout.addWidget(QLabel('STORYBOARD | Estimated scene planner'))
         self.info = QLabel(); self.info.setTextFormat(Qt.TextFormat.PlainText); layout.addWidget(self.info)
+        self.cast = QLabel(); self.cast.setWordWrap(True); self.cast.setTextFormat(Qt.PlainText); layout.addWidget(self.cast)
         controls = QHBoxLayout(); layout.addLayout(controls)
         self.style = QComboBox(); self.style.addItems(STYLES); controls.addWidget(self.style)
         self.character = QLineEdit(); self.character.setPlaceholderText('Character identity / clothing (optional)'); controls.addWidget(self.character)
@@ -69,6 +70,7 @@ class StoryboardWorkspace(QMainWindow):
     def mark_dirty(self,*args): self.dirty=True
     def target(self): return self.key.parent/'storyboard'/'storyboard.json'
     def refresh(self):
+        self.cast.setText("Project cast: " + (", ".join(p.get("name", "") for p in self.context.data.get("characters", []) if isinstance(p,dict)) or "None"))
         path=self.context.path
         self.info.setText(f"Active project: {self.context.data.get('title','None')} | {self.context.data.get('language','')}")
         if path == self.key:
@@ -76,7 +78,7 @@ class StoryboardWorkspace(QMainWindow):
             return
         if self.dirty:
             QMessageBox.warning(self,'Project changed','Unsaved storyboard edits were not saved. Save before switching projects.')
-        self.key=path; self.fill([]); self.duration.setValue(0)
+        self.key=path; self.character.clear(); self.fill([]); self.duration.setValue(0)
         if not path: return
         self.duration.setValue(self.detected_duration())
         try:
@@ -101,7 +103,7 @@ class StoryboardWorkspace(QMainWindow):
             else: return
         if self.table.rowCount() and QMessageBox.question(self,'Replace scenes','Replace the current storyboard?') != QMessageBox.StandardButton.Yes: return
         try:
-            self.fill(generate(self.context.data.get('lyrics',''),self.duration.value(),self.style.currentText(),self.character.text(),self.context.data.get('language',''),self.context.data.get('format',''))); self.dirty=True
+            self.fill(generate(self.context.data.get('lyrics',''),self.duration.value(),self.style.currentText(),"\n".join(filter(None,[self.context.character_prompt(),self.character.text()])),self.context.data.get('language',''),self.context.data.get('format',''))); self.dirty=True
         except Exception as e: QMessageBox.warning(self,'Cannot generate',str(e))
     def rows(self):
         if not self.key or not self.table.rowCount(): raise ValueError('Generate scenes first.')
