@@ -35,3 +35,7 @@ class ProjectContext(QObject):
         temp = target.with_suffix('.tmp')
         temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
         temp.replace(target)
+
+    def character_prompt(self):
+        profiles = self.data.get('characters', [])
+        return '\n'.join(f"Character {i+1}: {p.get('prompt') or p.get('name','')}" for i,p in enumerate(profiles) if isinstance(p,dict))

@@ -5,9 +5,10 @@ import sys
 import uuid
 from pathlib import Path
 from datetime import datetime, timezone
-from PySide6.QtCore import QTimer, QSettings
+from PySide6.QtCore import QTimer, QSettings, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QLineEdit, QComboBox, QTextEdit, QPushButton, QFileDialog, QMessageBox)
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QLineEdit, QComboBox, QTextEdit, QPushButton, QFileDialog, QMessageBox, QDialog, QListWidget, QListWidgetItem, QDialogButtonBox)
+from character_library import ROOT, FIELDS
 
 FOLDERS = ('audio','lyrics','storyboard','characters','images','videos','timeline','exports','backups')
 FORMATS = {'YouTube 16:9': [(1280,720),(1920,1080),(3840,2160)], 'Shorts / Reels 9:16': [(720,1280),(1080,1920),(2160,3840)], 'Square 1:1': [(720,720),(1080,1080),(2160,2160)]}
@@ -43,6 +44,8 @@ class ProjectManager(QMainWindow):
         self.format = QComboBox(); self.format.addItems(FORMATS); self.resolution = QComboBox(); self.format.currentTextChanged.connect(self.update_resolution); self.update_resolution()
         for label, widget in [('Song / project title',self.name),('Artist',self.artist),('Language',self.language),('Video format',self.format),('Resolution',self.resolution)]: form.addRow(label,widget)
         self.audio = QLabel('No audio'); self.audio.setWordWrap(True); b = QPushButton('Import MP3 / WAV'); b.clicked.connect(self.import_audio); form.addRow(b,self.audio)
+        self.cast = QLabel("No characters assigned"); self.cast.setWordWrap(True); self.cast.setTextFormat(Qt.PlainText)
+        b = QPushButton("Select characters"); b.clicked.connect(self.select_characters); form.addRow(b,self.cast)
         self.lyrics = QTextEdit(); self.lyrics.setPlaceholderText('Enter song lyrics in any language'); form.addRow('Lyrics',self.lyrics)
         for signal in [self.name.textChanged,self.artist.textChanged,self.language.currentTextChanged,self.format.currentTextChanged,self.resolution.currentTextChanged,self.lyrics.textChanged]: signal.connect(self.changed)
         self.editor.setEnabled(False)
@@ -85,8 +88,29 @@ class ProjectManager(QMainWindow):
         if data.get('schema_version') != 1 or data.get('format') not in FORMATS: raise ValueError('Unsupported project format. Older .psms files are not yet supported.')
         self.path=p; self.data=data; self.editor.setEnabled(True); self.location.setText(str(p))
         self.name.setText(data.get('title','')); self.artist.setText(data.get('artist','')); self.language.setCurrentText(data.get('language','Odia')); self.format.setCurrentText(data['format']); self.resolution.setCurrentText(data.get('resolution','1920 x 1080')); self.lyrics.setPlainText(data.get('lyrics','')); self.audio.setText(data.get('audio') or 'No audio'); self.dirty=False
+        self.refresh_cast()
         recent=self.settings.value('recent',[],type=list); self.settings.setValue('recent',([str(p)]+[x for x in recent if x!=str(p)])[:10]); self.refresh_recent()
         if self.context: self.context.publish(self.path, self.data)
+    def refresh_cast(self):
+        self.cast.setText(', '.join(p.get('name','') for p in self.data.get('characters',[]) if isinstance(p,dict)) or 'No characters assigned')
+    def select_characters(self):
+        if not self.path: return
+        dialog=QDialog(self); dialog.setWindowTitle('Assign project characters'); layout=QVBoxLayout(dialog)
+        layout.addWidget(QLabel('Select characters, then save the project.'))
+        items=QListWidget(); layout.addWidget(items)
+        old={p['id']:p for p in self.data.get('characters',[]) if isinstance(p,dict) and 'id' in p}
+        profiles=dict(old)
+        for file in sorted(ROOT.glob('*/profile.json')):
+            try:
+                d=json.loads(file.read_text(encoding='utf-8')); ident=file.parent.name
+                prompt=d.get('prompt') or '; '.join(f'{k}: {d.get(k, "")}' for k in FIELDS)
+                profiles[ident]={'id':ident,'name':d['name'],'prompt':prompt}
+            except Exception: continue
+        for ident,d in profiles.items():
+            item=QListWidgetItem(d['name']); item.setData(Qt.UserRole,ident); item.setFlags(item.flags()|Qt.ItemIsUserCheckable); item.setCheckState(Qt.Checked if ident in old else Qt.Unchecked); items.addItem(item)
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if dialog.exec()==QDialog.Accepted:
+            self.data['characters']=[profiles[items.item(i).data(Qt.UserRole)] for i in range(items.count()) if items.item(i).checkState()==Qt.Checked]; self.refresh_cast(); self.dirty=True
     def refresh_recent(self):
         self.recent.clear(); self.recent.addItem('Recent projects...'); self.recent.addItems(self.settings.value('recent',[],type=list))
     def open_recent(self,index):

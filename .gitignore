@@ -238,3 +238,7 @@ audio_analysis.json
 # Local development archives
 PS_Media_Studio_*.zip
 PS_Studio_Source.zip
+
+# Local character data and reference images
+/ch/
+/*.png
