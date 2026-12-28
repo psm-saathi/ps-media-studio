@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from project_context import ProjectContext
 from project_manager import ProjectManager
 from audio_workspace import AudioWorkspace
+from storyboard_workspace import StoryboardWorkspace
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QMessageBox, QScrollArea)
@@ -13,7 +14,7 @@ BRAND = HERE.parents[1] / 'assets' / 'branding'
 MODULES = [
     ('Projects & Lyrics', 'Create, open and save projects, audio and lyrics.', 'project_manager.py'),
     ('Audio Studio', 'Play audio, view waveform and detect beats.', 'audio_workspace.py'),
-    ('Storyboard', 'Plan scenes from song lyrics.', None),
+    ('Storyboard', 'Plan scenes from song lyrics.', 'storyboard_workspace.py'),
     ('Character Library', 'Manage consistent visual characters.', None),
     ('Image Studio', 'Create and organize scene images.', None),
     ('Video Studio', 'Prepare video clips for each scene.', None),
@@ -27,7 +28,8 @@ class Dashboard(QMainWindow):
         self.context = ProjectContext(self)
         self.manager = ProjectManager(self.context)
         self.audio = AudioWorkspace(context=self.context)
-        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.3.1')
+        self.storyboard = StoryboardWorkspace(self.context)
+        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.4.1')
         self.resize(1150, 800)
         self.setMinimumSize(780, 550)
         self.setWindowIcon(QIcon(str(BRAND / 'ps-media-studio-app-icon.ico')))
@@ -59,7 +61,7 @@ class Dashboard(QMainWindow):
                 b.clicked.connect(lambda checked=False, s=script: self.launch(s))
             nav.addWidget(b)
         nav.addStretch()
-        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.3.1'))
+        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.4.1'))
         layout.addWidget(sidebar)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -72,7 +74,7 @@ class Dashboard(QMainWindow):
         tagline = QLabel('Create with Purpose. Communicate with Creativity. Serve with Love.')
         tagline.setWordWrap(True)
         content.addWidget(tagline)
-        content.addWidget(QLabel('2 available modules  |  6 planned modules', objectName='gold'))
+        content.addWidget(QLabel('3 available modules  |  5 planned modules', objectName='gold'))
         self.active = QLabel("No active project. Open or create a project.")
         self.active.setWordWrap(True)
         self.active.setTextFormat(Qt.TextFormat.PlainText)
@@ -116,7 +118,7 @@ class Dashboard(QMainWindow):
         self.active.setText(f"Active project: {data.get('title', '')} | Language: {data.get('language', '')} | Audio: {'Ready' if self.context.audio_path() else 'Not available'}")
 
     def launch(self, script):
-        window = self.manager if script == 'project_manager.py' else self.audio
+        window = {'project_manager.py': self.manager, 'audio_workspace.py': self.audio, 'storyboard_workspace.py': self.storyboard}[script]
         window.show()
         window.raise_()
         window.activateWindow()
@@ -124,6 +126,9 @@ class Dashboard(QMainWindow):
     def closeEvent(self, event):
         if self.audio.worker and self.audio.worker.isRunning():
             QMessageBox.information(self, 'Analysis running', 'Wait for audio analysis to finish.')
+            event.ignore()
+            return
+        if not self.storyboard.close():
             event.ignore()
             return
         if not self.manager.close():
