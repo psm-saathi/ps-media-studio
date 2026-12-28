@@ -2,7 +2,8 @@
 import sys
 import json
 from pathlib import Path
-
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -21,14 +22,16 @@ from PySide6.QtCore import Qt
 
 
 APP_NAME = "PS Media Studio"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 
 
 class PSMediaStudio(QMainWindow):
 
     def __init__(self):
         super().__init__()
-
+        project_root = Path(__file__).resolve().parents[2]
+        icon_path = project_root / "assets" / "branding" / "ps-media-studio-app-icon.ico"
+        self.setWindowIcon(QIcon(str(icon_path)))
         self.audio_file = ""
         self.project_file = ""
 
@@ -51,7 +54,20 @@ class PSMediaStudio(QMainWindow):
 
         # Header
         header = QHBoxLayout()
+        logo_path = Path(__file__).resolve().parents[2] / "assets" / "branding" / "ps-media-studio-app-icon.png"
 
+        logo_label = QLabel()
+        pixmap = QPixmap(str(logo_path))
+
+        logo_label.setPixmap(
+            pixmap.scaled(
+                80, 80,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation
+            )
+        )
+
+        header.addWidget(logo_label)
         title = QLabel("PS MEDIA STUDIO")
         title.setObjectName("mainTitle")
 
@@ -65,7 +81,7 @@ class PSMediaStudio(QMainWindow):
         main_layout.addLayout(header)
 
         subtitle = QLabel(
-            "Transform songs into beautiful visual stories."
+            "Create with Purpose. Communicate with Creativity. Serve with Love."
         )
         subtitle.setObjectName("subtitle")
         main_layout.addWidget(subtitle)
