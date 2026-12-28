@@ -231,4 +231,7 @@ main_broken.py
 
 # Python cache
 __pycache__/
-*.pyc
+*.
+
+# Generated audio analysis files
+audio_analysis.json
