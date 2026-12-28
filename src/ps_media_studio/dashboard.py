@@ -1,6 +1,9 @@
 import sys
 from pathlib import Path
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import Qt
+from project_context import ProjectContext
+from project_manager import ProjectManager
+from audio_workspace import AudioWorkspace
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QMessageBox, QScrollArea)
@@ -8,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 HERE = Path(__file__).resolve().parent
 BRAND = HERE.parents[1] / 'assets' / 'branding'
 MODULES = [
-    ('Projects & Lyrics', 'Choose a song, enter lyrics and save a project.', 'main.py'),
+    ('Projects & Lyrics', 'Create, open and save projects, audio and lyrics.', 'project_manager.py'),
     ('Audio Studio', 'Play audio, view waveform and detect beats.', 'audio_workspace.py'),
     ('Storyboard', 'Plan scenes from song lyrics.', None),
     ('Character Library', 'Manage consistent visual characters.', None),
@@ -21,8 +24,10 @@ MODULES = [
 class Dashboard(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.processes = {}
-        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.2.2')
+        self.context = ProjectContext(self)
+        self.manager = ProjectManager(self.context)
+        self.audio = AudioWorkspace(context=self.context)
+        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.3.1')
         self.resize(1150, 800)
         self.setMinimumSize(780, 550)
         self.setWindowIcon(QIcon(str(BRAND / 'ps-media-studio-app-icon.ico')))
@@ -54,7 +59,7 @@ class Dashboard(QMainWindow):
                 b.clicked.connect(lambda checked=False, s=script: self.launch(s))
             nav.addWidget(b)
         nav.addStretch()
-        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.2.2'))
+        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.3.1'))
         layout.addWidget(sidebar)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -68,6 +73,11 @@ class Dashboard(QMainWindow):
         tagline.setWordWrap(True)
         content.addWidget(tagline)
         content.addWidget(QLabel('2 available modules  |  6 planned modules', objectName='gold'))
+        self.active = QLabel("No active project. Open or create a project.")
+        self.active.setWordWrap(True)
+        self.active.setTextFormat(Qt.TextFormat.PlainText)
+        content.addWidget(self.active)
+        self.context.changed.connect(self.refresh_project)
         grid = QGridLayout()
         grid.setSpacing(14)
         for i, (title, desc, script) in enumerate(MODULES):
@@ -101,44 +111,26 @@ class Dashboard(QMainWindow):
             QPushButton:disabled { background: #303e50; color: #a5b2c3; }
         ''')
 
+    def refresh_project(self):
+        data = self.context.data
+        self.active.setText(f"Active project: {data.get('title', '')} | Language: {data.get('language', '')} | Audio: {'Ready' if self.context.audio_path() else 'Not available'}")
+
     def launch(self, script):
-        if script in self.processes:
-            self.statusBar().showMessage('Module already running: ' + script)
-            return
-        path = HERE / script
-        if not path.is_file():
-            QMessageBox.warning(self, 'Missing module', str(path))
-            return
-        p = QProcess(self)
-        p.setProgram(sys.executable)
-        p.setArguments([str(path)])
-        p.setWorkingDirectory(str(HERE.parents[1]))
-        p.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
-        self.processes[script] = p
-        p.finished.connect(lambda code, status: self.finished(script, code))
-        p.errorOccurred.connect(lambda error: self.failed(script, p.errorString()))
-        p.start()
-        self.statusBar().showMessage('Opening ' + script)
-
-    def finished(self, script, code):
-        p = self.processes.pop(script, None)
-        if p:
-            p.deleteLater()
-        self.statusBar().showMessage(f'{script} closed (exit code {code})')
-
-    def failed(self, script, message):
-        self.statusBar().showMessage(message)
-        p = self.processes.get(script)
-        if p and p.state() == QProcess.ProcessState.NotRunning:
-            self.finished(script, -1)
-        QMessageBox.warning(self, 'Module error', message)
+        window = self.manager if script == 'project_manager.py' else self.audio
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def closeEvent(self, event):
-        if self.processes:
-            QMessageBox.information(self, 'Modules open', 'Close the open module windows before closing the dashboard.')
+        if self.audio.worker and self.audio.worker.isRunning():
+            QMessageBox.information(self, 'Analysis running', 'Wait for audio analysis to finish.')
             event.ignore()
-        else:
-            event.accept()
+            return
+        if not self.manager.close():
+            event.ignore()
+            return
+        self.audio.close()
+        event.accept()
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)

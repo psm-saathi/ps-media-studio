@@ -42,11 +42,12 @@ def clock(ms):
 
 
 class AudioWorkspace(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, context=None):
         super().__init__(parent)
+        self.context = context
         self.path = ''
         self.worker = None
-        self.setWindowTitle('PS Media Studio | Audio Workspace v0.2.1')
+        self.setWindowTitle('PS Media Studio | Audio Workspace v0.3.1')
         self.resize(1050, 650)
         icon = Path(__file__).resolve().parents[2] / 'assets/branding/ps-media-studio-app-icon.ico'
         if icon.exists():
@@ -67,6 +68,9 @@ class AudioWorkspace(QWidget):
         layout.addWidget(self.file_label)
         self.choose = QPushButton('Choose Audio File')
         self.choose.clicked.connect(self.open_audio)
+        if context:
+            self.choose.setText("Use audio imported in Project Manager")
+            self.choose.setEnabled(False)
         layout.addWidget(self.choose)
         self.plot = pg.PlotWidget(background='#111927')
         self.plot.setLabel('bottom', 'Time', units='s')
@@ -113,10 +117,37 @@ class AudioWorkspace(QWidget):
             QSlider::groove:horizontal {height:6px;background:#344154;border-radius:3px;}
             QSlider::handle:horizontal {background:#e4b53e;width:15px;margin:-5px 0;border-radius:7px;}''')
 
+        if context:
+            context.changed.connect(self.sync_project)
+            self.sync_project()
+
+    def sync_project(self):
+        if self.worker and self.worker.isRunning():
+            self.status.setText("Project changed; waiting for current analysis to finish.")
+            return
+        path = self.context.audio_path()
+        if path and str(path) == self.path:
+            return
+        if path:
+            self.load_audio(str(path))
+        else:
+            self.player.stop()
+            self.player.setSource(QUrl())
+            self.path = ""
+            self.plot.clear()
+            self.plot.addItem(self.cursor)
+            self.cursor.setValue(0)
+            self.file_label.setText("No project audio available. Import and save in Project Manager.")
+            self.stats.setText("Duration: -- | Estimated BPM: -- | Beats: --")
+            self.analyze.setEnabled(False)
+
     def open_audio(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Choose Audio', '', 'Audio (*.mp3 *.wav)')
         if not path:
             return
+        self.load_audio(path)
+
+    def load_audio(self, path):
         self.player.stop()
         self.path = path
         self.player.setSource(QUrl.fromLocalFile(path))
@@ -158,6 +189,8 @@ class AudioWorkspace(QWidget):
         self.worker.start()
 
     def show_analysis(self, data):
+        if self.context and str(self.context.audio_path()) != self.path:
+            return
         self.plot.clear()
         upper = self.plot.plot(data['times'], data['high'], pen='#e4b53e')
         lower = self.plot.plot(data['times'], data['low'], pen='#e4b53e')
@@ -168,13 +201,21 @@ class AudioWorkspace(QWidget):
         self.plot.setXRange(0, data['duration'], padding=0)
         self.stats.setText(f"Duration: {clock(data['duration'] * 1000)}    |    Estimated BPM: {data['bpm']:.2f}    |    Beats: {len(data['beats'])}")
         self.status.setText('Analysis complete. Gold: waveform. Blue: estimated beats.')
+        if self.context:
+            try:
+                self.context.save_analysis(data)
+                self.status.setText('Analysis complete and saved in project audio folder.')
+            except Exception as exc:
+                self.status.setText('Analysis complete, but save failed: ' + str(exc))
 
     def analysis_failed(self, message):
         self.status.setText('Analysis failed: ' + message)
 
     def analysis_finished(self):
-        self.choose.setEnabled(True)
-        self.analyze.setEnabled(True)
+        self.choose.setEnabled(self.context is None)
+        self.analyze.setEnabled(bool(self.path))
+        if self.context:
+            self.sync_project()
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
