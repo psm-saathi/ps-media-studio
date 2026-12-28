@@ -1,0 +1,195 @@
+"""Project-scoped scene image management. No external API required."""
+import json
+import hashlib
+import shutil
+import uuid
+from pathlib import Path
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QPixmap, QIcon, QImageReader
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+    QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QPlainTextEdit,
+    QFileDialog, QMessageBox, QSplitter, QDialog)
+from character_library import ROOT
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def scene_key(scene):
+    # Avoid silently attaching old images to different regenerated scenes.
+    return hashlib.sha256(json.dumps(scene, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class ImageStudio(QMainWindow):
+    def __init__(self, context):
+        super().__init__()
+        self.context = context
+        self.root = None
+        self.scenes = []
+        self.records = {}
+        self.current = None
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.0')
+        self.resize(1250, 820)
+        base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
+        layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
+        self.info = QLabel(); self.info.setTextFormat(Qt.PlainText); layout.addWidget(self.info)
+        self.progress = QLabel(); layout.addWidget(self.progress)
+        split = QSplitter(); layout.addWidget(split, 1)
+        left = QWidget(); l = QVBoxLayout(left); split.addWidget(left)
+        l.addWidget(QLabel('Storyboard scenes'))
+        self.scene_list = QListWidget(); l.addWidget(self.scene_list)
+        self.button(l, 'Reload saved storyboard', self.refresh)
+        middle = QWidget(); m = QVBoxLayout(middle); split.addWidget(middle)
+        m.addWidget(QLabel('Lyrics and concept'))
+        self.lyrics = QPlainTextEdit(); self.lyrics.setReadOnly(True); m.addWidget(self.lyrics, 1)
+        m.addWidget(QLabel('Image prompt (editable)'))
+        self.prompt = QPlainTextEdit(); m.addWidget(self.prompt, 2)
+        self.button(m, 'Save prompt', self.save_prompt)
+        self.button(m, 'Copy prompt', lambda: QApplication.clipboard().setText(self.prompt.toPlainText()))
+        self.button(m, 'Character references', self.references)
+        right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
+        self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
+        self.variants = QListWidget(); self.variants.setIconSize(QSize(80, 60)); r.addWidget(self.variants, 1)
+        self.button(r, 'Import image variations', self.import_images)
+        self.button(r, 'Set as final image', self.select_final)
+        self.button(r, 'Remove variation', self.remove_image)
+        split.setSizes([230, 420, 520])
+        self.scene_list.currentRowChanged.connect(self.show_scene)
+        self.variants.currentRowChanged.connect(self.show_preview)
+        self.prompt.textChanged.connect(self.prompt_changed)
+        self.setStyleSheet('QWidget{background:#111927;color:#e6edf7;font-size:14px;} QLabel#heading{color:#f2c75c;font-size:24px;font-weight:bold;} QListWidget,QPlainTextEdit{background:#1b2738;border:1px solid #344356;} QPushButton{background:#d5a62e;color:#111927;padding:10px;font-weight:bold;border-radius:5px;} QListWidget::item:selected{background:#344b65;}')
+        context.changed.connect(self.refresh)
+        self.refresh()
+
+    def button(self, layout, name, action):
+        b = QPushButton(name); b.clicked.connect(action); layout.addWidget(b)
+
+    def error(self, e):
+        QMessageBox.warning(self, 'Image Studio', str(e))
+
+    def persist(self):
+        p = self.root / 'images' / 'image_manifest.json'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'schema_version':1, 'scenes':self.records}, ensure_ascii=False, indent=2), encoding='utf-8')
+        tmp.replace(p)
+
+    def refresh(self):
+        self.current = None; self.root = None; self.scenes = []; self.records = {}
+        self.scene_list.clear(); self.variants.clear(); self.lyrics.clear(); self.prompt.clear(); self.preview.setText('Select an image')
+        self.info.setText('Open a saved project and save its storyboard first.')
+        self.progress.setText('0 scenes')
+        if not self.context.path: return
+        try:
+            root = self.context.path.parent
+            scenes = read_json(root/'storyboard'/'storyboard.json')['scenes']
+            manifest = root/'images'/'image_manifest.json'
+            records = read_json(manifest)['scenes'] if manifest.exists() else {}
+            if not isinstance(records, dict) or not isinstance(scenes, list): raise ValueError('Invalid project image data')
+            self.root = root; self.scenes = scenes; self.records = records
+            self.info.setText(f"Active project: {self.context.data.get('title','')} | {self.context.data.get('language','')}")
+            self.update_labels()
+            if scenes: self.scene_list.setCurrentRow(0)
+        except FileNotFoundError: pass
+        except Exception as e: self.error(e)
+
+    def record(self):
+        if self.current is None: raise ValueError('Select a storyboard scene first.')
+        s = self.scenes[self.current]
+        return self.records.setdefault(scene_key(s), {'scene':s['scene'], 'prompt':s.get('image_prompt',''), 'variations':[], 'final':None})
+
+    def image_path(self, value):
+        p = (self.root / value).resolve()
+        if not p.is_relative_to((self.root/'images').resolve()): raise ValueError('Invalid image path')
+        return p
+
+    def update_labels(self):
+        row = self.scene_list.currentRow(); self.scene_list.blockSignals(True); self.scene_list.clear(); done = 0
+        for s in self.scenes:
+            d = self.records.get(scene_key(s), {}); final = d.get('final')
+            ready = bool(final and self.image_path(final).is_file()); done += ready
+            self.scene_list.addItem(f"{s['scene']:03} | {s.get('section','')} | {'Ready' if ready else 'Pending'}")
+        self.scene_list.setCurrentRow(row); self.scene_list.blockSignals(False)
+        self.progress.setText(f'{done} / {len(self.scenes)} scenes ready')
+
+    def show_scene(self, row):
+        self.current = row if 0 <= row < len(self.scenes) else None
+        if self.current is None: return
+        s = self.scenes[row]; d = self.record()
+        self.lyrics.setPlainText(str(s.get('lyrics',''))+'\n\n'+str(s.get('concept','')))
+        self.prompt.blockSignals(True); self.prompt.setPlainText(d['prompt']); self.prompt.blockSignals(False)
+        self.load_variants()
+
+    def prompt_changed(self):
+        if self.current is None: return
+        self.record()['prompt'] = self.prompt.toPlainText()
+        self.statusBar().showMessage('Prompt edited. Click Save prompt to keep changes.')
+
+    def save_prompt(self):
+        try: self.record(); self.persist(); self.statusBar().showMessage('Prompt saved', 3000)
+        except Exception as e: self.error(e)
+
+    def load_variants(self):
+        self.variants.clear(); self.preview.setText('Select an image'); d = self.record()
+        for value in d['variations']:
+            p = self.image_path(value); item = QListWidgetItem(('FINAL | ' if value == d['final'] else '')+p.name)
+            item.setData(Qt.UserRole, value)
+            reader = QImageReader(str(p)); reader.setScaledSize(QSize(80,60)); pix = QPixmap.fromImage(reader.read())
+            if not pix.isNull(): item.setIcon(QIcon(pix))
+            self.variants.addItem(item)
+        if self.variants.count(): self.variants.setCurrentRow(0)
+
+    def show_preview(self, row):
+        item = self.variants.item(row) if row >= 0 else None
+        if not item: self.preview.setText('Select an image'); return
+        pix = QPixmap(str(self.image_path(item.data(Qt.UserRole))))
+        if pix.isNull(): self.preview.setText('Image missing or unreadable'); return
+        self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def import_images(self):
+        try:
+            d = self.record(); paths,_ = QFileDialog.getOpenFileNames(self,'Import scene images','','Images (*.png *.jpg *.jpeg *.webp)')
+            if not paths: return
+            folder = self.root/'images'/f"scene_{d['scene']:03}"; folder.mkdir(parents=True,exist_ok=True)
+            for value in paths:
+                p = Path(value)
+                if QPixmap(str(p)).isNull(): self.error(f'Unreadable image: {p.name}'); continue
+                dest = folder/(uuid.uuid4().hex[:12]+p.suffix.lower()); shutil.copy2(p,dest)
+                d['variations'].append(dest.relative_to(self.root).as_posix())
+            self.persist(); self.load_variants(); self.update_labels()
+        except Exception as e: self.error(e)
+
+    def select_final(self):
+        try:
+            d = self.record(); item = self.variants.currentItem()
+            if not item: raise ValueError('Select an image variation first.')
+            value = item.data(Qt.UserRole)
+            if QPixmap(str(self.image_path(value))).isNull(): raise ValueError('Image is unreadable.')
+            d['final'] = value; self.persist(); self.load_variants(); self.update_labels()
+        except Exception as e: self.error(e)
+
+    def remove_image(self):
+        try:
+            d = self.record(); item = self.variants.currentItem()
+            if not item: return
+            if QMessageBox.question(self,'Remove variation','Remove from this scene? The copied file will be retained.') != QMessageBox.Yes: return
+            value = item.data(Qt.UserRole); d['variations'].remove(value)
+            if d['final'] == value: d['final'] = None
+            self.persist(); self.load_variants(); self.update_labels()
+        except Exception as e: self.error(e)
+
+    def references(self):
+        dialog = QDialog(self); dialog.setWindowTitle('Project character references'); dialog.resize(650,500); layout = QVBoxLayout(dialog)
+        text = QPlainTextEdit(self.context.character_prompt()); text.setReadOnly(True); layout.addWidget(text)
+        refs = QListWidget(); refs.setIconSize(QSize(100,100)); layout.addWidget(refs)
+        for p in self.context.data.get('characters', []):
+            ident = str(p.get('id',''))
+            if not ident or Path(ident).name != ident or ident in ('.','..'): continue
+            for file in sorted((ROOT/ident/'images').glob('*')):
+                if not file.is_file(): continue
+                pix = QPixmap(str(file))
+                if pix.isNull(): continue
+                item = QListWidgetItem(QIcon(pix.scaled(100,100,Qt.KeepAspectRatio)), f"{p.get('name','')} | {file.name}"); item.setData(Qt.UserRole,str(file)); refs.addItem(item)
+        self.button(layout,'Copy selected reference path',lambda: QApplication.clipboard().setText(refs.currentItem().data(Qt.UserRole)) if refs.currentItem() else None)
+        dialog.exec()
