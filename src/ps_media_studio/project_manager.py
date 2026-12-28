@@ -1,4 +1,4 @@
-"""PS Media Studio local project manager v0.3.0."""
+"""PS Media Studio local project manager v0.3.1."""
 import json
 import shutil
 import sys
@@ -18,13 +18,14 @@ def write_json(path, data):
     temp.replace(path)
 
 class ProjectManager(QMainWindow):
-    def __init__(self):
+    def __init__(self, context=None):
         super().__init__()
+        self.context = context
         self.path = None
         self.data = {}
         self.dirty = False
         self.settings = QSettings('PS Media', 'Project Manager')
-        self.setWindowTitle('PS Media Studio | Project Manager v0.3.0')
+        self.setWindowTitle('PS Media Studio | Project Manager v0.3.1')
         icon = Path(__file__).resolve().parents[2] / 'assets/branding/ps-media-studio-app-icon.ico'
         if icon.exists(): self.setWindowIcon(QIcon(str(icon)))
         self.resize(1000, 760)
@@ -85,6 +86,7 @@ class ProjectManager(QMainWindow):
         self.path=p; self.data=data; self.editor.setEnabled(True); self.location.setText(str(p))
         self.name.setText(data.get('title','')); self.artist.setText(data.get('artist','')); self.language.setCurrentText(data.get('language','Odia')); self.format.setCurrentText(data['format']); self.resolution.setCurrentText(data.get('resolution','1920 x 1080')); self.lyrics.setPlainText(data.get('lyrics','')); self.audio.setText(data.get('audio') or 'No audio'); self.dirty=False
         recent=self.settings.value('recent',[],type=list); self.settings.setValue('recent',([str(p)]+[x for x in recent if x!=str(p)])[:10]); self.refresh_recent()
+        if self.context: self.context.publish(self.path, self.data)
     def refresh_recent(self):
         self.recent.clear(); self.recent.addItem('Recent projects...'); self.recent.addItems(self.settings.value('recent',[],type=list))
     def open_recent(self,index):
@@ -96,6 +98,7 @@ class ProjectManager(QMainWindow):
         try:
             data=self.snapshot(); write_json(self.path,data); self.data=data; self.dirty=False
             recovery=self.path.parent/'backups/autosave.json'; recovery.unlink(missing_ok=True)
+            if self.context: self.context.publish(self.path, self.data)
             self.statusBar().showMessage('Project saved',5000); return True
         except Exception as e: self.error(e); return False
     def autosave(self):
@@ -126,7 +129,10 @@ class ProjectManager(QMainWindow):
             shutil.copytree(self.path.parent,p); data=dict(self.data,id=str(uuid.uuid4()),title=p.name); write_json(p/'project.psms',data); self.load(p/'project.psms')
         except Exception as e: self.error(e)
     def closeEvent(self,event):
-        if self.confirm(): event.accept()
+        if self.confirm():
+            if self.context and self.dirty and self.path:
+                self.load(self.path)
+            event.accept()
         else: event.ignore()
 
 if __name__=='__main__':
