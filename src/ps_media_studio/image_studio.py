@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
 from cinematic_director import DirectorDialog
+from ai_director_dialog import AIDirectorDialog
 from PySide6.QtGui import QImage, QPainter, QColor
 from PySide6.QtWidgets import QInputDialog, QComboBox, QLineEdit, QFormLayout, QDialogButtonBox, QAbstractItemView
 
@@ -53,6 +54,7 @@ class ImageStudio(QMainWindow):
         self.button(m, 'Copy prompt', lambda: QApplication.clipboard().setText(self.prompt.toPlainText()))
         self.button(m, 'Character references', self.references)
         self.button(m, 'Cinematic Director', self.open_director)
+        self.button(m, 'AI Director - full song', self.open_ai_director)
         self.button(m, 'Generate AI image', self.generate_ai)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
@@ -290,6 +292,31 @@ class ImageStudio(QMainWindow):
             self.prompt.setPlainText(dialog.prompt)
             self.persist()
             self.statusBar().showMessage('Cinematic direction saved', 3000)
+        except Exception as e: self.error(e)
+
+    def open_ai_director(self):
+        try:
+            self.record()
+            root = self.root
+            keys = [scene_key(s) for s in self.scenes]
+            dialog = AIDirectorDialog(dict(self.context.data), list(self.scenes), self.context.character_prompt(), self)
+            if not dialog.exec(): return
+            if root != self.root or keys != [scene_key(s) for s in self.scenes]:
+                raise ValueError('Project or storyboard changed. Reopen director.')
+            import copy
+            old = self.records
+            updated = copy.deepcopy(old)
+            for s, row in zip(self.scenes, dialog.plan['scenes']):
+                d = updated.setdefault(scene_key(s), {'scene':s['scene'],'variations':[],'final':None})
+                d['prompt'] = row['image_prompt']
+                d['ai_direction'] = dict(row, story=dialog.plan['story'], continuity=dialog.plan['continuity'], usage=dialog.usage)
+            self.records = updated
+            try: self.persist()
+            except Exception:
+                self.records = old
+                raise
+            self.show_scene(self.current)
+            self.statusBar().showMessage('AI director prompts saved. Existing images retained.', 5000)
         except Exception as e: self.error(e)
 
     def generate_ai(self):
