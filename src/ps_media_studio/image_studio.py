@@ -4,7 +4,7 @@ import hashlib
 import shutil
 import uuid
 from pathlib import Path
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QBuffer, QIODevice
 from PySide6.QtGui import QPixmap, QIcon, QImageReader
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QPlainTextEdit,
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
 from PySide6.QtGui import QImage, QPainter, QColor
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QInputDialog, QComboBox, QLineEdit, QFormLayout, QDialogButtonBox, QAbstractItemView
 
 
 def read_json(path):
@@ -32,7 +32,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.2')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.4')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -214,12 +214,80 @@ class ImageStudio(QMainWindow):
         self.button(layout,'Copy selected reference path',lambda: QApplication.clipboard().setText(refs.currentItem().data(Qt.UserRole)) if refs.currentItem() else None)
         dialog.exec()
 
+    def scene_character_options(self, record):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Scene character direction')
+        dialog.resize(700, 600)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel('Select reference images for this scene only (maximum 8).'))
+        refs = QListWidget()
+        refs.setIconSize(QSize(80, 80))
+        refs.setSelectionMode(QAbstractItemView.MultiSelection)
+        layout.addWidget(refs)
+        previous = record.get('character_direction', {})
+        selected = previous.get('references', [])
+        for profile in self.context.data.get('characters', []):
+            if not isinstance(profile, dict): continue
+            ident = str(profile.get('id', ''))
+            if not ident or Path(ident).name != ident or ident in ('.', '..'): continue
+            folder = ROOT / ident
+            try:
+                live = read_json(folder / 'profile.json')
+            except (OSError, ValueError):
+                continue
+            for name in live.get('images', []):
+                if not isinstance(name, str) or Path(name).name != name: continue
+                path = (folder / 'images' / name).resolve()
+                if not path.is_relative_to((folder / 'images').resolve()): continue
+                pix = QPixmap(str(path))
+                if pix.isNull(): continue
+                item = QListWidgetItem(QIcon(pix), f"{live.get('name', ident)} | {name}")
+                item.setData(Qt.UserRole, (ident, name, str(path), live))
+                refs.addItem(item)
+                item.setSelected([ident, name] in selected)
+        if not refs.count():
+            layout.addWidget(QLabel('No saved references found. Add characters to the project first.'))
+        form = QFormLayout(); layout.addLayout(form)
+        expression = QComboBox(); expression.addItems(['Natural', 'Prayerful', 'Joyful', 'Worshipful', 'Sad', 'Peaceful'])
+        shot = QComboBox(); shot.addItems(['Follow scene prompt', 'Wide shot', 'Medium shot', 'Close-up', 'Full body', 'Over the shoulder'])
+        costume = QLineEdit(previous.get('costume', '')); costume.setPlaceholderText('Blank = preserve reference clothing')
+        expression.setCurrentText(previous.get('expression', 'Natural'))
+        shot.setCurrentText(previous.get('shot', 'Follow scene prompt'))
+        form.addRow('Expression', expression); form.addRow('Camera shot', shot); form.addRow('Costume override', costume)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if not dialog.exec(): return None
+        items = refs.selectedItems()
+        if len(items) > 8: raise ValueError('Select at most eight reference images.')
+        blobs = []; descriptions = []; ids = []
+        for i, item in enumerate(items, 1):
+            ident, name, path, profile = item.data(Qt.UserRole)
+            image = QImage(path)
+            if image.isNull(): raise ValueError('Reference image is unreadable.')
+            image = image.scaled(1024, 1024, Qt.KeepAspectRatio, Qt.SmoothTransformation) if max(image.width(), image.height()) > 1024 else image
+            buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
+            if not image.save(buffer, 'PNG'): raise ValueError('Cannot encode reference.')
+            blobs.append(bytes(buffer.data())); ids.append([ident, name])
+            descriptions.append(f"Reference {i}: {profile.get('name', ident)}. {profile.get('appearance', '')}. {profile.get('clothing', '')}")
+        direction = {'references': ids, 'expression': expression.currentText(), 'shot': shot.currentText(), 'costume': costume.text().strip()}
+        extra = '\n'.join(descriptions)
+        if blobs:
+            extra += '\nCreate a new scene, not a collage. Preserve the identity, facial features and hairstyle of each selected character. Multiple references of the same named character depict one person.'
+        extra += '\nExpression: ' + direction['expression']
+        if direction['shot'] != 'Follow scene prompt': extra += '\nCamera: ' + direction['shot']
+        extra += '\nCostume: ' + (direction['costume'] or 'Preserve reference clothing when supplied.')
+        return direction, extra, blobs
+
     def generate_ai(self):
         try:
             d = self.record(); prompt = self.prompt.toPlainText().strip()
             if not prompt: raise ValueError('Enter a scene prompt first.')
-            prompt += '\nCharacter continuity: ' + self.context.character_prompt()
-            dialog = GenerationDialog(prompt, self)
+            options = self.scene_character_options(d)
+            if options is None: return
+            direction, extra, blobs = options
+            d['character_direction'] = direction
+            self.persist()
+            dialog = GenerationDialog(prompt + '\n' + extra, self, references=blobs)
             if not dialog.exec(): return
             image = QImage.fromData(dialog.data)
             if image.isNull(): raise ValueError('Provider returned unreadable image')

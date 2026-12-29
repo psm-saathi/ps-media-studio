@@ -1,4 +1,4 @@
-"""PS Media Studio v0.6.3 image generation dialog."""
+"""PS Media Studio v0.6.4 image generation dialog."""
 from PySide6.QtCore import QThread, Signal, QSettings
 from PySide6.QtWidgets import (
     QDialog, QFormLayout, QComboBox, QLineEdit, QDoubleSpinBox,
@@ -54,19 +54,21 @@ class ConnectionWorker(QThread):
 
 
 class GenerationDialog(QDialog):
-    def __init__(self, prompt, parent=None):
+    def __init__(self, prompt, parent=None, references=()):
         super().__init__(parent)
         self.prompt = prompt
+        self.references = tuple(references)
         self.data = None
         self.worker = None
         self.check_worker = None
         self.settings = QSettings('PS Media', 'Image Studio')
-        self.setWindowTitle('AI Image Generator | v0.6.3')
+        self.setWindowTitle('AI Image Generator | v0.6.4')
         self.resize(650, 460)
         f = QFormLayout(self)
         self.provider = QComboBox()
         self.provider.addItems(PROVIDERS)
         f.addRow('Provider', self.provider)
+        f.addRow('Reference images', QLabel(f'{len(self.references)} selected; uploaded only with OpenAI generation'))
         self.model = QComboBox()
         self.model.setEditable(True)
         f.addRow('Model / endpoint ID', self.model)
@@ -191,11 +193,16 @@ class GenerationDialog(QDialog):
         if self.busy():
             return
         provider = self.provider.currentText()
+        if self.references and provider != 'OpenAI':
+            QMessageBox.warning(self, 'Reference mode', 'Choose OpenAI or reopen without references.')
+            return
         if provider != 'ComfyUI' and self.cost.value() <= 0:
             QMessageBox.warning(self, 'Cost required', 'Enter the current estimated cost first.')
             return
         if not self.prompt.strip():
             QMessageBox.warning(self, 'Prompt required', 'Enter an image prompt first.')
+            return
+        if provider != 'ComfyUI' and QMessageBox.question(self, 'Confirm paid request', f'Generate one image? Estimated INR {self.cost.value():.2f}. {len(self.references)} reference images will be sent. Actual charges may differ.') != QMessageBox.Yes:
             return
         self.settings.setValue('provider_v063', provider)
         self.settings.setValue('workflow', self.workflow.text())
@@ -203,7 +210,7 @@ class GenerationDialog(QDialog):
         self.note.setText('Generating one image. Please wait...')
         self.worker = Worker((provider, self.prompt, self.model.currentText().strip(),
                               self.workflow.text(), self.cost.value(), self.limit.value(),
-                              self.aspect.currentText(), self.negative.text(), self.quality.currentText()))
+                              self.aspect.currentText(), self.negative.text(), self.quality.currentText(), self.references))
         self.worker.result.connect(self.success)
         self.worker.failed.connect(self.failure)
         self.worker.start()

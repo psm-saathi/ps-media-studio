@@ -191,7 +191,8 @@ def generate(
     limit=750,
     aspect='Landscape',
     negative=NEGATIVE,
-    quality='medium'
+    quality='medium',
+    references=()
 ):
 
     if not prompt.strip():
@@ -199,6 +200,9 @@ def generate(
 
     if aspect not in SIZES:
         raise ValueError('Invalid image format')
+
+    if references and provider != 'OpenAI':
+        raise ValueError('Reference images currently require OpenAI.')
 
     # OPENAI IMAGE GENERATION
 
@@ -241,10 +245,18 @@ def generate(
             'output_format': 'png'
         }
 
+        endpoint = 'generations'
+        if references:
+            if len(references) > 8:
+                raise ValueError('Select at most eight references.')
+            if sum(len(b) for b in references) > 20 * 1024 * 1024:
+                raise ValueError('Reference images exceed 20 MB total.')
+            payload['images'] = [{'image_url': 'data:image/png;base64,' + base64.b64encode(b).decode('ascii')} for b in references]
+            endpoint = 'edits'
         reserve(cost, limit)
 
         d = api(
-            'https://api.openai.com/v1/images/generations',
+            'https://api.openai.com/v1/images/' + endpoint,
             payload,
             headers
         )
