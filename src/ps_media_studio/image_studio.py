@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QFileDialog, QMessageBox, QSplitter, QDialog)
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
+from cinematic_director import DirectorDialog
 from PySide6.QtGui import QImage, QPainter, QColor
 from PySide6.QtWidgets import QInputDialog, QComboBox, QLineEdit, QFormLayout, QDialogButtonBox, QAbstractItemView
 
@@ -32,7 +33,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.4')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.5')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -51,6 +52,7 @@ class ImageStudio(QMainWindow):
         self.button(m, 'Save prompt', self.save_prompt)
         self.button(m, 'Copy prompt', lambda: QApplication.clipboard().setText(self.prompt.toPlainText()))
         self.button(m, 'Character references', self.references)
+        self.button(m, 'Cinematic Director', self.open_director)
         self.button(m, 'Generate AI image', self.generate_ai)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
@@ -277,6 +279,18 @@ class ImageStudio(QMainWindow):
         if direction['shot'] != 'Follow scene prompt': extra += '\nCamera: ' + direction['shot']
         extra += '\nCostume: ' + (direction['costume'] or 'Preserve reference clothing when supplied.')
         return direction, extra, blobs
+
+    def open_director(self):
+        try:
+            d = self.record()
+            dialog = DirectorDialog(self.scenes[self.current], d.get('cinematic_direction', {}), self.context.character_prompt(), self)
+            if not dialog.exec(): return
+            if QMessageBox.question(self, 'Apply cinematic prompt', 'Replace the current scene prompt? Existing images will be kept.') != QMessageBox.Yes: return
+            d['cinematic_direction'] = dialog.values
+            self.prompt.setPlainText(dialog.prompt)
+            self.persist()
+            self.statusBar().showMessage('Cinematic direction saved', 3000)
+        except Exception as e: self.error(e)
 
     def generate_ai(self):
         try:
