@@ -34,7 +34,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.5')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.5 Phase 3.1')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -299,7 +299,7 @@ class ImageStudio(QMainWindow):
             self.record()
             root = self.root
             keys = [scene_key(s) for s in self.scenes]
-            dialog = AIDirectorDialog(dict(self.context.data), list(self.scenes), self.context.character_prompt(), self)
+            dialog = AIDirectorDialog(dict(self.context.data), list(self.scenes), self.context.character_prompt(), self, root=root, existing=[self.records.get(scene_key(s),{}) for s in self.scenes], protected=[s['scene'] for s in self.scenes if self.records.get(scene_key(s),{}).get('final')])
             if not dialog.exec(): return
             if root != self.root or keys != [scene_key(s) for s in self.scenes]:
                 raise ValueError('Project or storyboard changed. Reopen director.')
@@ -308,6 +308,7 @@ class ImageStudio(QMainWindow):
             updated = copy.deepcopy(old)
             for s, row in zip(self.scenes, dialog.plan['scenes']):
                 d = updated.setdefault(scene_key(s), {'scene':s['scene'],'variations':[],'final':None})
+                if dialog.keep.isChecked() and d.get('final'): continue
                 d['prompt'] = row['image_prompt']
                 d['ai_direction'] = dict(row, story=dialog.plan['story'], continuity=dialog.plan['continuity'], usage=dialog.usage)
             self.records = updated
