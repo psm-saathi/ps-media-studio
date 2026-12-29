@@ -243,3 +243,5 @@ PS_Studio_Source.zip
 /ch/
 /*.png
 /PS_Image_Integration.zip
+
+*.py.bak

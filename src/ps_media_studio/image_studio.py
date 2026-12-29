@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QFileDialog, QMessageBox, QSplitter, QDialog)
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPainter, QColor
 from PySide6.QtWidgets import QInputDialog
 
 
@@ -32,7 +32,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.1')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.2')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -81,8 +81,10 @@ class ImageStudio(QMainWindow):
         tmp.replace(p)
 
     def refresh(self):
+        self.scene_list.blockSignals(True); self.variants.blockSignals(True); self.prompt.blockSignals(True)
         self.current = None; self.root = None; self.scenes = []; self.records = {}
         self.scene_list.clear(); self.variants.clear(); self.lyrics.clear(); self.prompt.clear(); self.preview.setText('Select an image')
+        self.scene_list.blockSignals(False); self.variants.blockSignals(False); self.prompt.blockSignals(False)
         self.info.setText('Open a saved project and save its storyboard first.')
         self.progress.setText('0 scenes')
         if not self.context.path: return
@@ -160,7 +162,7 @@ class ImageStudio(QMainWindow):
 
     def show_preview(self, row):
         item = self.variants.item(row) if row >= 0 else None
-        if not item: self.preview.setText('Select an image'); return
+        if self.root is None or not item: self.preview.setText('Select an image'); return
         pix = QPixmap(str(self.image_path(item.data(Qt.UserRole))))
         if pix.isNull(): self.preview.setText('Image missing or unreadable'); return
         self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -232,12 +234,25 @@ class ImageStudio(QMainWindow):
         try:
             d=self.record()
             if not d['final']: raise ValueError('Set a final image first.')
-            choice, ok=QInputDialog.getItem(self,'Export size','Center crop to 16:9 (may upscale)', ['1920 x 1080','3840 x 2160'],0,False)
+            choice, ok=QInputDialog.getItem(self,'Export size','Output size (may upscale)', ['1920 x 1080','3840 x 2160'],0,False)
             if not ok: return
             w,h=map(int,choice.split(' x ')); im=QImage(str(self.image_path(d['final'])))
             if im.isNull(): raise ValueError('Final image unreadable')
-            im=im.scaled(w,h,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
-            im=im.copy((im.width()-w)//2,(im.height()-h)//2,w,h)
+            mode, ok = QInputDialog.getItem(self,'Framing','Choose framing', ['Fit (preserve full image)','Fill (crop edges)','Blur background'],0,False)
+            if not ok: return
+            if mode.startswith('Fill'):
+                im=im.scaled(w,h,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
+                im=im.copy((im.width()-w)//2,(im.height()-h)//2,w,h)
+            else:
+                canvas=QImage(w,h,QImage.Format_RGB32); canvas.fill(QColor('#111927'))
+                painter=QPainter(canvas)
+                if mode.startswith('Blur'):
+                    bg=im.scaled(w,h,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
+                    bg=bg.copy((bg.width()-w)//2,(bg.height()-h)//2,w,h)
+                    bg=bg.scaled(24,14,Qt.IgnoreAspectRatio,Qt.SmoothTransformation).scaled(w,h,Qt.IgnoreAspectRatio,Qt.SmoothTransformation)
+                    painter.drawImage(0,0,bg)
+                fg=im.scaled(w,h,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+                painter.drawImage((w-fg.width())//2,(h-fg.height())//2,fg); painter.end(); im=canvas
             path,_=QFileDialog.getSaveFileName(self,'Export image',f'scene_{d["scene"]:03}_{w}.png','PNG (*.png)')
             if path and not im.save(path,'PNG'): raise IOError('Export failed')
         except Exception as e: self.error(e)
