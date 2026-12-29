@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem, QPlainTextEdit,
     QFileDialog, QMessageBox, QSplitter, QDialog)
 from character_library import ROOT
+from ai_image_dialog import GenerationDialog
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QInputDialog
 
 
 def read_json(path):
@@ -29,7 +32,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.0')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.1')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -48,12 +51,14 @@ class ImageStudio(QMainWindow):
         self.button(m, 'Save prompt', self.save_prompt)
         self.button(m, 'Copy prompt', lambda: QApplication.clipboard().setText(self.prompt.toPlainText()))
         self.button(m, 'Character references', self.references)
+        self.button(m, 'Generate AI image', self.generate_ai)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
         self.variants = QListWidget(); self.variants.setIconSize(QSize(80, 60)); r.addWidget(self.variants, 1)
         self.button(r, 'Import image variations', self.import_images)
         self.button(r, 'Set as final image', self.select_final)
         self.button(r, 'Remove variation', self.remove_image)
+        self.button(r, 'Export final HD / 4K', self.export_final)
         split.setSizes([230, 420, 520])
         self.scene_list.currentRowChanged.connect(self.show_scene)
         self.variants.currentRowChanged.connect(self.show_preview)
@@ -95,9 +100,22 @@ class ImageStudio(QMainWindow):
         except Exception as e: self.error(e)
 
     def record(self):
-        if self.current is None: raise ValueError('Select a storyboard scene first.')
+        if self.root is None:
+            raise ValueError('Open a saved project first.')
+        if self.current is None:
+            raise ValueError('Select a storyboard scene first.')
+        if not 0 <= self.current < len(self.scenes):
+            raise ValueError('Invalid storyboard scene.')
         s = self.scenes[self.current]
-        return self.records.setdefault(scene_key(s), {'scene':s['scene'], 'prompt':s.get('image_prompt',''), 'variations':[], 'final':None})
+        return self.records.setdefault(
+            scene_key(s),
+            {
+                'scene': s['scene'],
+                'prompt': s.get('image_prompt', ''),
+                'variations': [],
+                'final': None
+            }
+        )
 
     def image_path(self, value):
         p = (self.root / value).resolve()
@@ -193,3 +211,33 @@ class ImageStudio(QMainWindow):
                 item = QListWidgetItem(QIcon(pix.scaled(100,100,Qt.KeepAspectRatio)), f"{p.get('name','')} | {file.name}"); item.setData(Qt.UserRole,str(file)); refs.addItem(item)
         self.button(layout,'Copy selected reference path',lambda: QApplication.clipboard().setText(refs.currentItem().data(Qt.UserRole)) if refs.currentItem() else None)
         dialog.exec()
+
+    def generate_ai(self):
+        try:
+            d = self.record(); prompt = self.prompt.toPlainText().strip()
+            if not prompt: raise ValueError('Enter a scene prompt first.')
+            prompt += '\nCharacter continuity: ' + self.context.character_prompt()
+            dialog = GenerationDialog(prompt, self)
+            if not dialog.exec(): return
+            image = QImage.fromData(dialog.data)
+            if image.isNull(): raise ValueError('Provider returned unreadable image')
+            folder = self.root/'images'/f"scene_{d['scene']:03}"; folder.mkdir(parents=True, exist_ok=True)
+            dest = folder/(uuid.uuid4().hex[:12]+'.png')
+            if not image.save(str(dest)): raise IOError('Cannot save generated image')
+            d['variations'].append(dest.relative_to(self.root).as_posix())
+            self.persist(); self.load_variants(); self.update_labels()
+        except Exception as e: self.error(e)
+
+    def export_final(self):
+        try:
+            d=self.record()
+            if not d['final']: raise ValueError('Set a final image first.')
+            choice, ok=QInputDialog.getItem(self,'Export size','Center crop to 16:9 (may upscale)', ['1920 x 1080','3840 x 2160'],0,False)
+            if not ok: return
+            w,h=map(int,choice.split(' x ')); im=QImage(str(self.image_path(d['final'])))
+            if im.isNull(): raise ValueError('Final image unreadable')
+            im=im.scaled(w,h,Qt.KeepAspectRatioByExpanding,Qt.SmoothTransformation)
+            im=im.copy((im.width()-w)//2,(im.height()-h)//2,w,h)
+            path,_=QFileDialog.getSaveFileName(self,'Export image',f'scene_{d["scene"]:03}_{w}.png','PNG (*.png)')
+            if path and not im.save(path,'PNG'): raise IOError('Export failed')
+        except Exception as e: self.error(e)
