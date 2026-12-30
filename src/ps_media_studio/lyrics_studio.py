@@ -46,7 +46,7 @@ class LyricTrack(QWidget):
 class LyricsStudio(QDialog):
     def __init__(self,context,parent=None):
         super().__init__(parent)
-        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.3'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.4'); self.resize(1200,850)
         self.audio=context.audio_path()
         if not self.audio: raise ValueError('Open a saved project with audio first')
         self.info=probe(self.audio); self.duration=float(self.info['format']['duration']); self.identity=audio_id(self.audio)
@@ -86,7 +86,7 @@ class LyricsStudio(QDialog):
     def design(self):
         from subtitle_designer import SubtitleDesigner
         try:
-            rows=validate(self.rows(),self.duration); self.player.pause(); SubtitleDesigner(rows,self.target,self).exec()
+            rows=validate(self.rows(),self.duration); self.player.pause(); SubtitleDesigner(rows,self.target,self,audio=self.audio).exec()
         except Exception as e:self.error(e)
     def wave_ready(self,wave,error):
         self.track.wave=wave; self.track.update()
