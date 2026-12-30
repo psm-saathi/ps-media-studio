@@ -20,7 +20,11 @@ def validate(rows,duration):
     last=0
     for i,r in enumerate(rows,1):
         a,b=r['start'],r['end']
-        if not all(map(math.isfinite,(a,b))) or a<0 or b>duration+.000001 or round(b*1000)<=round(a*1000) or a<last-.000001 or not r['text'].strip(): raise ValueError(f'Invalid timing, overlap or empty text at line {i}')
+        if not all(map(math.isfinite,(a,b))): raise ValueError(f'Line {i}: timing must be finite')
+        if a<0 or b>round(duration,3)+.000001: raise ValueError(f'Line {i}: outside audio duration')
+        if round(b*1000)<=round(a*1000): raise ValueError(f'Line {i}: end must follow start')
+        if a<last-.000001: raise ValueError(f'Line {i}: overlaps previous line')
+        if not r['text'].strip(): raise ValueError(f'Line {i}: empty lyric text')
         last=b
     return rows
 
@@ -35,3 +39,30 @@ def stamp(t):
 def srt(rows,duration):
     validate(rows,duration)
     return '\n\n'.join(f"{i}\n{stamp(r['start'])} --> {stamp(r['end'])}\n{r['text'].strip()}"+ ('\n'+r['translation'].strip() if r.get('translation','').strip() else '') for i,r in enumerate(rows,1))+'\n'
+
+
+def parse_srt(data):
+    def seconds(s):
+        h,m,sec,ms=map(int,re.split('[:,.]',s)); return h*3600+m*60+sec+ms/1000
+    rows=[]
+    for block in re.split(r'\n\s*\n',data.strip().replace('\r','')):
+        parts=block.splitlines(); idx=1 if parts[0].strip().isdigit() else 0
+        match=re.fullmatch(r'(\d+:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d+:\d{2}:\d{2}[,.]\d{3})',parts[idx].strip())
+        if not match: raise ValueError('Invalid SRT timestamp')
+        rows.append(dict(start=seconds(match[1]),end=seconds(match[2]),text='\n'.join(parts[idx+1:]),translation=''))
+    return rows
+
+def parse_lrc(data,duration):
+    items=[]
+    for line in data.splitlines():
+        matches=list(re.finditer(r'\[(\d+):(\d{2}(?:\.\d+)?)\]',line))
+        if matches:
+            text=line[matches[-1].end():].strip()
+            if text:
+                items.extend((int(m[1])*60+float(m[2]),text) for m in matches)
+    items.sort()
+    return [dict(start=t,end=items[i+1][0] if i+1<len(items) else duration,text=text,translation='') for i,(t,text) in enumerate(items)]
+
+def lrc(rows,duration):
+    validate(rows,duration)
+    return '\n'.join(f"[{int(r['start']//60):02}:{r['start']%60:06.3f}]"+r['text'].replace('\n',' ') for r in rows)+'\n'
