@@ -2,7 +2,7 @@ from pathlib import Path
 import json, re, math
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QPainter, QColor, QPen, QShortcut, QKeySequence
-from PySide6.QtWidgets import QWidget, QComboBox, QFontComboBox, QCheckBox
+from PySide6.QtWidgets import QWidget, QComboBox, QFontComboBox, QCheckBox, QScrollArea
 from timeline_studio import WaveWorker
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput
@@ -20,7 +20,7 @@ class LyricTrack(QWidget):
         p=QPainter(self); p.fillRect(self.rect(),QColor('#142235'))
         for i,r in enumerate(self.rows):
             a,b=r['start'],r['end']; x=self.x(a); w=max(1,self.x(b)-x)
-            p.fillRect(x,22,w,34,QColor('#376f60')); p.setPen(QColor('white')); p.drawText(x+2,42,str(i+1))
+            p.fillRect(x,22,w,34,QColor('#376f60')); p.setPen(QColor('white')); p.drawText(x+2,42,str(i+1)) if w>p.fontMetrics().horizontalAdvance(str(i+1))+6 else None
         p.setPen(QColor('#83b9e5'))
         for i,v in enumerate(self.wave):
             x=int(i*max(1,self.width()-2)/max(1,len(self.wave)-1)); h=int(v*24); p.drawLine(x,85-h,x,85+h)
@@ -46,7 +46,7 @@ class LyricTrack(QWidget):
 class LyricsStudio(QDialog):
     def __init__(self,context,parent=None):
         super().__init__(parent)
-        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.2'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.3'); self.resize(1200,850)
         self.audio=context.audio_path()
         if not self.audio: raise ValueError('Open a saved project with audio first')
         self.info=probe(self.audio); self.duration=float(self.info['format']['duration']); self.identity=audio_id(self.audio)
@@ -62,12 +62,14 @@ class LyricsStudio(QDialog):
         self.table=QTableWidget(0,4); self.table.setHorizontalHeaderLabels(['Start (s)','End (s)','Lyrics','Translation (optional)']); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch); self.table.itemChanged.connect(self.changed); v.addWidget(self.table,1)
         self.bar(v,[('Add row',self.add),('Delete row',self.remove),('Validate',self.check),('Save timing',self.store),('Export SRT',self.export)])
         self.status=QLabel('Estimated timing is not speech recognition. Listen and adjust every line.'); self.status.setWordWrap(True); v.addWidget(self.status)
-        self.track=LyricTrack(self.duration); v.insertWidget(3,self.track); self.track.seek.connect(lambda t:self.player.setPosition(round(t*1000))); self.track.trim.connect(self.trim)
+        self.track=LyricTrack(self.duration); self.track_scroll=QScrollArea(); self.track_scroll.setWidgetResizable(True); self.track_scroll.setWidget(self.track); self.track_scroll.setMinimumHeight(145); v.insertWidget(3,self.track_scroll); self.track.seek.connect(lambda t:self.player.setPosition(round(t*1000))); self.track.trim.connect(self.trim)
         self.preview=QLabel(''); self.preview.setTextFormat(Qt.TextFormat.PlainText); self.preview.setMinimumHeight(48); self.preview.setWordWrap(True); self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter); v.insertWidget(4,self.preview)
         controls=QHBoxLayout(); v.insertLayout(5,controls)
         self.speed=QComboBox(); self.speed.addItems(['0.5','0.75','1.0','1.25','1.5']); self.speed.setCurrentText('1.0'); self.speed.currentTextChanged.connect(lambda x:self.player.setPlaybackRate(float(x))); controls.addWidget(QLabel('Speed')); controls.addWidget(self.speed)
         font=QFontComboBox(); font.currentFontChanged.connect(self.preview.setFont); font.currentFontChanged.connect(self.table.setFont); controls.addWidget(font)
         self.advance=QCheckBox('Next after mark end'); self.advance.setChecked(True); controls.addWidget(self.advance)
+        zoom=QComboBox(); zoom.addItems(['1x','2x','4x','8x']); controls.addWidget(zoom); zoom.currentTextChanged.connect(lambda x:self.track.setMinimumWidth(int(x[:-1])*max(600,self.track_scroll.viewport().width())))
+        designer=QPushButton('Subtitle designer'); designer.clicked.connect(self.design); controls.addWidget(designer)
         self.bar(v,[('Undo',self.undo),('Redo',self.redo),('Previous',lambda:self.navigate(-1)),('Next',lambda:self.navigate(1)),('Import SRT/LRC',self.import_sub),('Export LRC',self.export_lrc),('Recover backup',self.recover)])
         for key,fn in [('F5',lambda:self.mark(0)),('F6',lambda:self.mark(1)),('F7',lambda:self.navigate(-1)),('F8',lambda:self.navigate(1)),('Ctrl+S',self.store),('Ctrl+Z',self.undo),('Ctrl+Y',self.redo)]:
             shortcut=QShortcut(QKeySequence(key),self); shortcut.activated.connect(fn)
@@ -81,6 +83,11 @@ class LyricsStudio(QDialog):
         self.timer=QTimer(self); self.timer.setInterval(5000); self.timer.timeout.connect(self.backup); self.timer.start()
         self.wave_worker=WaveWorker(self.audio,self); self.wave_worker.ready.connect(self.wave_ready); self.wave_worker.finished.connect(self.wave_finished); self.wave_worker.start()
         if self.recovery.exists():self.status.setText('Recovery backup available. Use Recover backup if needed.')
+    def design(self):
+        from subtitle_designer import SubtitleDesigner
+        try:
+            rows=validate(self.rows(),self.duration); self.player.pause(); SubtitleDesigner(rows,self.target,self).exec()
+        except Exception as e:self.error(e)
     def wave_ready(self,wave,error):
         self.track.wave=wave; self.track.update()
         if error:self.status.setText('Waveform unavailable: '+error)
