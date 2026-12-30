@@ -46,7 +46,7 @@ class LyricTrack(QWidget):
 class LyricsStudio(QDialog):
     def __init__(self,context,parent=None):
         super().__init__(parent)
-        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.4'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Lyrics v0.6.8 Phase 5.5.1'); self.resize(1200,850)
         self.audio=context.audio_path()
         if not self.audio: raise ValueError('Open a saved project with audio first')
         self.info=probe(self.audio); self.duration=float(self.info['format']['duration']); self.identity=audio_id(self.audio)

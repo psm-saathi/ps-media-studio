@@ -55,7 +55,7 @@ def lenh(lines,lineh):return len(lines)*lineh
 
 class SubtitleDesigner(QDialog):
     def __init__(self,rows,target,parent=None,audio=None):
-        super().__init__(parent); self.rows=rows; self.target=Path(target).with_name('subtitle_style_v1.json'); self.colors={k:DEFAULT[k] for k in ('color','outline','translation_color','highlight')}; self.setWindowTitle('Subtitle Designer | Phase 5.4'); self.resize(1000,760)
+        super().__init__(parent); self.rows=rows; self.target=Path(target).with_name('subtitle_style_v1.json'); self.colors={k:DEFAULT[k] for k in ('color','outline','translation_color','highlight')}; self.setWindowTitle('Subtitle Designer | Phase 5.5.1'); self.resize(1000,760)
         v=QVBoxLayout(self); self.select=QComboBox(); self.select.addItems([f'{i+1}: {r["text"][:60]}' for i,r in enumerate(rows)]); v.addWidget(self.select)
         self.canvas=Canvas(self); v.addWidget(self.canvas,1); self.select.currentIndexChanged.connect(lambda *args:self.canvas.update())
         h=QHBoxLayout(); v.addLayout(h); self.font=QFontComboBox(); h.addWidget(self.font); self.font.currentFontChanged.connect(lambda *args:self.canvas.update())
@@ -83,9 +83,19 @@ class SubtitleDesigner(QDialog):
         self.player.durationChanged.connect(lambda n:self.seek.setRange(0,n)); self.player.positionChanged.connect(self.position_changed); self.seek.sliderMoved.connect(self.player.setPosition)
         for label,fn in [('Play song',self.player.play),('Pause',self.player.pause),('Stop',self.player.stop),('Seek lyric',self.seek_lyric)]:
             b=QPushButton(label); h.addWidget(b); b.clicked.connect(fn)
+        b=QPushButton('Burn subtitles into MP4'); v.addWidget(b); b.clicked.connect(self.burn)
+        self.audio=audio
         self.finished.connect(lambda *_:self.player.stop())
         self.load_style(DEFAULT)
         if self.target.exists():self.read(self.target)
+    def burn(self):
+        from subtitle_export_dialog import SubtitleExport
+        from subtitle_render import probe
+        try:
+            self.player.pause()
+            duration=float(probe(self.audio)['format']['duration'])
+            SubtitleExport(self.rows,self.settings(),duration,self).exec()
+        except Exception as e:QMessageBox.warning(self,'Subtitle export',str(e))
     def seek_lyric(self):
         self.player.setPosition(round(self.row().get('start',0)*1000))
     def position_changed(self,n):
