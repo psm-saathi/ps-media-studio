@@ -36,7 +36,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 1')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 2')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
