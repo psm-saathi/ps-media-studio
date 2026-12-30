@@ -73,7 +73,12 @@ def assemble(rows,audio,output,resolution=(1920,1080),fps=30,final=False,progres
                 slate=td/'slate.png'; im=Image.new('RGB',(w,h),(28,36,48)); d=ImageDraw.Draw(im); d.text((w//2,h//2),f"MISSING SCENE {r['scene']:03}",fill='white',anchor='mm',font_size=max(24,w//30)); im.save(slate)
                 inp=['-loop','1','-i',str(slate)]
             elif r['kind']=='Image': inp=['-loop','1','-i',str(r['path'])]
-            else: inp=['-i',str(r['path'])]
+            else:
+                offset=float(r.get('offset',0))
+                if offset:
+                    stream=next(x for x in probe(r['path'])['streams'] if x['codec_type']=='video')
+                    offset=min(offset,max(0.,float(stream['duration'])-1/max(1,fps)))
+                inp=['-ss',str(offset),'-i',str(r['path'])]
             run([*inp,'-vf',vf,'-frames:v',str(frames),'-an','-c:v','libx264','-preset','fast','-crf','19','-threads','4',str(dest)])
             files.append(dest.name)
         manifest=td/'concat.txt'; manifest.write_text(''.join(f"file '{f}'\n" for f in files),encoding='utf-8')

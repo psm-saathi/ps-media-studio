@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QDesktopServices
 from PySide6.QtWidgets import (QWidget,QScrollArea,QHBoxLayout,QVBoxLayout,QLabel,QPushButton,QDoubleSpinBox,QComboBox,QMessageBox,QAbstractItemView)
 from assembly_studio import AssemblyStudio
 from assembly_engine import FLAGS
-from timeline_model import identity, apply, load, save
+from timeline_model import identity, apply, load_edit, save_edit, instance_rows, operation, rebuild
 
 class WaveWorker(QThread):
     ready=Signal(object,str)
@@ -50,7 +50,7 @@ class TimelineStudio(AssemblyStudio):
     def __init__(self,context,parent=None):
         self.export_starting=False; self.initializing=True; self.wave_worker=None; self.dirty=False; self.undo_stack=[]; self.redo_stack=[]; self.base=[]; self.token=None; self.loading_error=False
         super().__init__(context,parent)
-        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 2'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 3'); self.resize(1200,850)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.track=Track(); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(self.track); scroll.setFixedHeight(180)
         self.layout().insertWidget(2,scroll)
@@ -61,7 +61,10 @@ class TimelineStudio(AssemblyStudio):
         self.edit_buttons=[]
         for label,fn in [('Apply boundary',self.edit),('Undo',self.undo),('Redo',self.redo),('Save timing',self.save_timing),('Reset timing',self.reset),('Preview source',self.preview)]:
             b=QPushButton(label); b.clicked.connect(fn); controls.addWidget(b); self.edit_buttons.append(b)
-        self.thumb=QLabel("Select a scene for image preview"); self.thumb.setAlignment(Qt.AlignCenter); self.thumb.setMinimumHeight(100); self.layout().insertWidget(4,self.thumb)
+        editrow=QHBoxLayout(); self.layout().insertLayout(4,editrow)
+        for label,action in [('Move left','left'),('Move right','right'),('Split at playhead','split'),('Duplicate (half)','duplicate'),('Insert slate','insert'),('Delete','delete'),('Merge pieces','merge')]:
+            b=QPushButton(label); b.clicked.connect(lambda checked=False,a=action:self.structural(a)); editrow.addWidget(b); self.edit_buttons.append(b)
+        self.thumb=QLabel("Select a scene for image preview"); self.thumb.setAlignment(Qt.AlignCenter); self.thumb.setMinimumHeight(100); self.layout().insertWidget(5,self.thumb)
         self.table.currentCellChanged.connect(self.selected); self.track.picked.connect(self.seek)
         self.initializing=False; self.refresh()
     def refresh(self):
@@ -72,7 +75,7 @@ class TimelineStudio(AssemblyStudio):
         self.track.wave=[]; self.token=None; self.thumbs={}
         if self.rows:
             try:
-                self.token=identity(self.root,self.audio); self.rows=load(self.root,self.token,self.base)
+                self.token=identity(self.root,self.audio); self.rows=load_edit(self.root,self.token,self.base)
                 self.load_thumbs()
             except Exception as e:
                 self.loading_error=True; self.status.setText(str(e))
@@ -87,6 +90,7 @@ class TimelineStudio(AssemblyStudio):
         w=self.wave_worker; self.wave_worker=None; w.deleteLater(); self.reload.setEnabled(self.worker is None); self.draw()
     def draw(self):
         self.track.rows=self.rows; self.track.update(); self.table.setRowCount(len(self.rows))
+        self.summary.setText(f"{len(self.rows)} timeline clips | {self.rows[-1]['end'] if self.rows else 0:.3f}s | {sum(r['kind']=='Motion' for r in self.rows)} motion | {sum(r['kind']=='Image' for r in self.rows)} still | {sum(r['kind']=='Placeholder' for r in self.rows)} missing")
         from PySide6.QtWidgets import QTableWidgetItem
         for i,r in enumerate(self.rows):
             for j,v in enumerate([r['scene'],f"{r['start']:.3f}",f"{r['end']:.3f}",r['section'],r['kind']]): self.table.setItem(i,j,QTableWidgetItem(str(v)))
@@ -115,8 +119,15 @@ class TimelineStudio(AssemblyStudio):
         i=self.table.currentRow()
         if self.worker or self.loading_error or not 0<=i<len(self.rows)-1: return
         ends=[r['end'] for r in self.rows]; ends[i]=self.boundary.value()
-        try: new=apply(self.base,ends)
+        try: new=apply(self.rows,ends)
         except ValueError as e: QMessageBox.warning(self,'Timing',str(e)); return
+        self.undo_stack.append(self.rows); self.redo_stack.clear(); self.rows=new; self.changed()
+    def structural(self,action):
+        if self.worker or self.loading_error or self.wave_worker: return
+        i=self.table.currentRow()
+        if action=='delete' and QMessageBox.question(self,'Delete clip','Remove clip from timeline and give its duration to an adjacent clip? Source files stay unchanged.')!=QMessageBox.Yes: return
+        try: new=operation(self.rows,i,action,self.track.position)
+        except (ValueError,KeyError) as e: QMessageBox.warning(self,'Timeline edit',str(e)); return
         self.undo_stack.append(self.rows); self.redo_stack.clear(); self.rows=new; self.changed()
     def changed(self): self.dirty=True; self.draw(); self.status.setText('Unsaved timing. Save before export.')
     def undo(self):
@@ -126,12 +137,12 @@ class TimelineStudio(AssemblyStudio):
     def reset(self):
         if self.worker or not self.base or not self.token: return
         if QMessageBox.question(self,'Reset','Restore original storyboard timing? Save to replace saved timing.')!=QMessageBox.Yes: return
-        self.undo_stack.append(self.rows); self.redo_stack.clear(); self.rows=[dict(r) for r in self.base]; self.loading_error=False; self.changed()
+        self.undo_stack.append(self.rows); self.redo_stack.clear(); self.rows=instance_rows(self.base); self.loading_error=False; self.changed()
     def save_timing(self):
         if self.worker or not self.rows or self.loading_error: return
         try:
             if identity(self.root,self.audio)!=self.token: raise ValueError('Source changed. Reload project.')
-            save(self.root,self.token,self.rows); self.dirty=False; self.draw(); self.status.setText('Timing saved. Original storyboard unchanged.')
+            save_edit(self.root,self.token,self.rows); self.dirty=False; self.draw(); self.status.setText('Timing saved. Original storyboard unchanged.')
         except Exception as e: QMessageBox.warning(self,'Save timing',str(e))
     def preview(self):
         i=self.table.currentRow()
