@@ -78,7 +78,7 @@ class TimelineStudio(AssemblyStudio):
     def __init__(self,context,parent=None):
         self.player=None; self.syncing=False; self.export_starting=False; self.initializing=True; self.wave_worker=None; self.dirty=False; self.undo_stack=[]; self.redo_stack=[]; self.base=[]; self.token=None; self.loading_error=False
         super().__init__(context,parent)
-        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 4'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 5.6'); self.resize(1200,850)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.track=Track(); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(self.track); scroll.setFixedHeight(180)
         self.layout().insertWidget(2,scroll)

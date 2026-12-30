@@ -4,16 +4,18 @@ import uuid
 from PySide6.QtCore import QThread, Signal, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QComboBox,QTableWidget,QTableWidgetItem,QProgressBar,QMessageBox,QHeaderView)
-from assembly_engine import plan, assemble
+from assembly_engine import plan
+from integrated_export import export, load_settings
+from PySide6.QtWidgets import QCheckBox
 
 class ExportWorker(QThread):
     progress=Signal(int,str)
     outcome=Signal(bool,str)
-    def __init__(self,args,parent):
-        super().__init__(parent); self.args=args
+    def __init__(self,args,parent,settings=None):
+        super().__init__(parent); self.args=args; self.settings=settings
     def run(self):
         try:
-            p=assemble(*self.args,progress=self.progress.emit,cancel=self.isInterruptionRequested)
+            p=export(self.args,self.settings,self.progress.emit,self.isInterruptionRequested)
             self.outcome.emit(True,str(p))
         except Exception as e: self.outcome.emit(False,str(e))
 
@@ -31,6 +33,7 @@ class AssemblyStudio(QDialog):
         self.cancel=QPushButton('Cancel export'); self.cancel.clicked.connect(self.stop); self.cancel.setEnabled(False); h.addWidget(self.cancel)
         self.play=QPushButton('Play exported video'); self.play.clicked.connect(self.open_video); self.play.setEnabled(False); h.addWidget(self.play)
         self.bar=QProgressBar(); l.addWidget(self.bar); self.status=QLabel('Ready'); self.status.setWordWrap(True); l.addWidget(self.status)
+        self.with_lyrics=QCheckBox("Burn saved lyrics into export"); l.insertWidget(l.count()-2,self.with_lyrics)
         self.refresh()
     def refresh(self):
         if self.worker is not None: return
@@ -50,11 +53,16 @@ class AssemblyStudio(QDialog):
         self.refresh()
         if not self.rows or (final and not self.final.isEnabled()): return
         if final and QMessageBox.question(self,'Confirm clips','Confirm that all listed motion clips match the current storyboard and approved images. Older motion history cannot verify this automatically.')!=QMessageBox.Yes: return
-        output=self.root/'videos'/'exports'/f"{'final' if final else 'draft'}_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}.mp4"
+        settings=None
+        if self.with_lyrics.isChecked():
+            try: settings=load_settings(self.root,self.audio,self.rows[-1]['end'])
+            except Exception as e:
+                QMessageBox.warning(self,'Subtitle preflight',str(e)+'\nSave validated lyrics and project style in Lyrics Studio first.'); return
+        output=self.root/'videos'/'exports'/f"{'final' if final else 'draft'}{'_subtitled' if settings else ''}_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:6]}.mp4"
         self.output=None; self.play.setEnabled(False); self.bar.setValue(0)
-        for b in (self.reload,self.draft,self.final,self.res,self.fps): b.setEnabled(False)
+        for b in (self.reload,self.draft,self.final,self.res,self.fps,self.with_lyrics): b.setEnabled(False)
         self.cancel.setEnabled(True)
-        self.worker=ExportWorker((self.rows,self.audio,output,(1920,1080) if self.res.currentIndex()==0 else (3840,2160),int(self.fps.currentText()),final),self)
+        self.worker=ExportWorker((self.rows,self.audio,output,(1920,1080) if self.res.currentIndex()==0 else (3840,2160),int(self.fps.currentText()),final),self,settings)
         self.worker.progress.connect(self.update_progress); self.worker.outcome.connect(self.receive); self.worker.finished.connect(self.finished_export); self.worker.start()
     def update_progress(self,n,msg): self.bar.setValue(n); self.status.setText(msg)
     def receive(self,ok,msg):
@@ -62,7 +70,7 @@ class AssemblyStudio(QDialog):
         if ok: self.output=Path(msg)
     def finished_export(self):
         w=self.worker; self.worker=None; w.deleteLater(); self.cancel.setEnabled(False)
-        for b in (self.reload,self.res,self.fps): b.setEnabled(True)
+        for b in (self.reload,self.res,self.fps,self.with_lyrics): b.setEnabled(True)
         self.play.setEnabled(self.output is not None); self.refresh()
     def stop(self):
         if self.worker: self.worker.requestInterruption(); self.status.setText('Cancelling...')

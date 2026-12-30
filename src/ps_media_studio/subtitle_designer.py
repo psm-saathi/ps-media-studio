@@ -55,7 +55,7 @@ def lenh(lines,lineh):return len(lines)*lineh
 
 class SubtitleDesigner(QDialog):
     def __init__(self,rows,target,parent=None,audio=None):
-        super().__init__(parent); self.rows=rows; self.target=Path(target).with_name('subtitle_style_v1.json'); self.colors={k:DEFAULT[k] for k in ('color','outline','translation_color','highlight')}; self.setWindowTitle('Subtitle Designer | Phase 5.5.1'); self.resize(1000,760)
+        super().__init__(parent); self.rows=rows; self.target=Path(target).with_name('subtitle_style_v1.json'); self.colors={k:DEFAULT[k] for k in ('color','outline','translation_color','highlight')}; self.setWindowTitle('Subtitle Designer | Phase 5.6'); self.resize(1000,760)
         v=QVBoxLayout(self); self.select=QComboBox(); self.select.addItems([f'{i+1}: {r["text"][:60]}' for i,r in enumerate(rows)]); v.addWidget(self.select)
         self.canvas=Canvas(self); v.addWidget(self.canvas,1); self.select.currentIndexChanged.connect(lambda *args:self.canvas.update())
         h=QHBoxLayout(); v.addLayout(h); self.font=QFontComboBox(); h.addWidget(self.font); self.font.currentFontChanged.connect(lambda *args:self.canvas.update())
