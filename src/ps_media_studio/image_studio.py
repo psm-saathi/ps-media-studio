@@ -37,7 +37,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 3')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.7 Phase 1')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -61,6 +61,7 @@ class ImageStudio(QMainWindow):
         self.button(m, 'Generate AI image', self.generate_ai)
         self.button(l, 'Batch image production', self.open_batch)
         self.button(l, 'Image review / quality control', self.open_review)
+        self.button(l, 'Motion Studio / offline video', self.open_motion)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
         self.variants = QListWidget(); self.variants.setIconSize(QSize(80, 60)); r.addWidget(self.variants, 1)
@@ -323,6 +324,13 @@ class ImageStudio(QMainWindow):
                 raise
             self.show_scene(self.current)
             self.statusBar().showMessage('AI director prompts saved. Existing images retained.', 5000)
+        except Exception as e: self.error(e)
+
+    def open_motion(self):
+        try:
+            self.record(); self.persist()
+            from motion_studio import MotionStudio
+            MotionStudio(self, scene_key).exec()
         except Exception as e: self.error(e)
 
     def open_review(self):
