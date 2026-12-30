@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QFileDialog, QMessageBox, QSplitter, QDialog)
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
+from batch_image_dialog import BatchDialog
+from batch_image_engine import select_jobs
 from cinematic_director import DirectorDialog
 from ai_director_dialog import AIDirectorDialog
 from PySide6.QtGui import QImage, QPainter, QColor
@@ -34,7 +36,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.5 Phase 3.1')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 1')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -56,6 +58,7 @@ class ImageStudio(QMainWindow):
         self.button(m, 'Cinematic Director', self.open_director)
         self.button(m, 'AI Director - full song', self.open_ai_director)
         self.button(m, 'Generate AI image', self.generate_ai)
+        self.button(l, 'Batch image production', self.open_batch)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
         self.variants = QListWidget(); self.variants.setIconSize(QSize(80, 60)); r.addWidget(self.variants, 1)
@@ -318,6 +321,47 @@ class ImageStudio(QMainWindow):
                 raise
             self.show_scene(self.current)
             self.statusBar().showMessage('AI director prompts saved. Existing images retained.', 5000)
+        except Exception as e: self.error(e)
+
+    def open_batch(self):
+        try:
+            self.record()
+            self.persist()
+            jobs = select_jobs(self.scenes, self.records, scene_key)
+            if not jobs:
+                QMessageBox.information(self, 'Batch', 'No scenes without existing images. Review existing variations first.')
+                return
+            if QMessageBox.question(self, 'Common references', 'Choose common reference images for ALL selected scenes? Select only scenes that should use these references. Scene-specific reference settings are not used in this phase.') != QMessageBox.Yes:
+                return
+            options = self.scene_character_options({})
+            if options is None: return
+            direction, extra, blobs = options
+            root = self.root
+            def save_image(job, data):
+                k, number, prompt = job
+                if self.root != root: raise ValueError('Project changed during production.')
+                manifest = root/'images'/'image_manifest.json'
+                disk = read_json(manifest)['scenes']
+                if disk != self.records: raise ValueError('Image manifest changed externally. Reload before continuing.')
+                d = self.records.get(k, {})
+                if d.get('final') or d.get('variations'): raise ValueError('Scene already has images. Batch stopped to protect them.')
+                image = QImage.fromData(data)
+                if image.isNull(): raise ValueError('Provider returned unreadable image.')
+                folder = root/'images'/f'scene_{number:03}'
+                folder.mkdir(parents=True, exist_ok=True)
+                dest = folder/(uuid.uuid4().hex[:12]+'.png')
+                if not image.save(str(dest), 'PNG'): raise IOError('Cannot save generated image.')
+                old = self.records.get(k)
+                self.records[k] = dict(d, scene=number, prompt=prompt, final=None, variations=[dest.relative_to(root).as_posix()], character_direction=direction)
+                try: self.persist()
+                except Exception:
+                    if old is None: self.records.pop(k, None)
+                    else: self.records[k] = old
+                    raise
+            dialog = BatchDialog(jobs, save_image, blobs, extra, self)
+            dialog.exec()
+            self.update_labels()
+            self.show_scene(self.current if self.current is not None else -1)
         except Exception as e: self.error(e)
 
     def generate_ai(self):
