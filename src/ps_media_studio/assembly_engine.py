@@ -2,6 +2,8 @@
 import hashlib, json, math, shutil, subprocess, tempfile, time
 from pathlib import Path
 
+TRANSITIONS={'cut':'Hard cut','fade':'Cross dissolve (held frame)','fadeblack':'Fade through black','fadewhite':'Fade through white','wipeleft':'Wipe left','wiperight':'Wipe right','slideleft':'Slide left','slideright':'Slide right','circleopen':'Circle reveal','zoomin':'Zoom in'}
+
 FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 def read(p):
@@ -60,7 +62,7 @@ def assemble(rows,audio,output,resolution=(1920,1080),fps=30,final=False,progres
             finally:
                 if p.poll() is None: p.kill(); p.wait()
     with tempfile.TemporaryDirectory(prefix='.assembly-',dir=output.parent) as td:
-        td=Path(td); files=[]; prev=0
+        td=Path(td); files=[]; prev=0; previous_frame=None
         for i,r in enumerate(rows):
             end=round(r['end']*fps); frames=end-prev; prev=end
             if frames<1: raise ValueError('Scene shorter than one frame')
@@ -80,7 +82,23 @@ def assemble(rows,audio,output,resolution=(1920,1080),fps=30,final=False,progres
                     offset=min(offset,max(0.,float(stream['duration'])-1/max(1,fps)))
                 inp=['-ss',str(offset),'-i',str(r['path'])]
             run([*inp,'-vf',vf,'-frames:v',str(frames),'-an','-c:v','libx264','-preset','fast','-crf','19','-threads','4',str(dest)])
+            effect=r.get('transition','cut')
+            if effect not in TRANSITIONS: raise ValueError('Unknown transition: '+str(effect))
+            length=float(r.get('transition_duration',.5))
+            if not math.isfinite(length) or not .1<=length<=3: raise ValueError('Transition duration must be 0.1 to 3 seconds')
+            count=min(frames-1,round(length*fps))
+            if effect!='cut' and previous_frame is not None and count>=2:
+                mixed=td/f'mix{i:05}.mp4'; d=count/fps
+                progress(int(i*90/len(rows)),f"Transition {i+1}: {TRANSITIONS[effect]}")
+                graph=f'[0:v]format=yuv444p,settb=1/{fps},setpts=PTS-STARTPTS,fps={fps}[a];[1:v]format=yuv444p,settb=1/{fps},setpts=PTS-STARTPTS,fps={fps}[b];[a][b]xfade=transition={effect}:duration={d:.9f}:offset=0,format=yuv420p[v]'
+                run(['-filter_complex_threads','1','-loop','1','-framerate',str(fps),'-t',str(d+2/fps),'-i',str(previous_frame),'-i',str(dest),'-filter_complex',graph,'-map','[v]','-frames:v',str(frames),'-an','-c:v','libx264','-preset','fast','-crf','19','-threads','4',str(mixed)])
+                mixed.replace(dest)
             files.append(dest.name)
+            if i+1<len(rows) and rows[i+1].get('transition','cut')!='cut':
+                previous_frame=td/f'last{i:05}.png'
+                run(['-ss',str(max(0,(frames-1)/fps-.000001)),'-i',str(dest),'-frames:v','1','-threads','1',str(previous_frame)])
+                if not previous_frame.exists(): raise ValueError('Could not extract transition frame')
+            else: previous_frame=None
         manifest=td/'concat.txt'; manifest.write_text(''.join(f"file '{f}'\n" for f in files),encoding='utf-8')
         staged=td/'assembled.mp4'; progress(92,'Combining clips and original audio')
         run(['-f','concat','-safe','1','-i',str(manifest),'-i',str(audio),'-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-b:a','192k','-movflags','+faststart',str(staged)])

@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QDesktopServices, QSh
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (QWidget,QScrollArea,QHBoxLayout,QVBoxLayout,QLabel,QPushButton,QDoubleSpinBox,QComboBox,QMessageBox,QAbstractItemView)
 from assembly_studio import AssemblyStudio
-from assembly_engine import FLAGS
+from assembly_engine import FLAGS, TRANSITIONS
 from timeline_model import identity, apply, load_edit, save_edit, instance_rows, operation, rebuild
 
 class WaveWorker(QThread):
@@ -78,7 +78,7 @@ class TimelineStudio(AssemblyStudio):
     def __init__(self,context,parent=None):
         self.player=None; self.syncing=False; self.export_starting=False; self.initializing=True; self.wave_worker=None; self.dirty=False; self.undo_stack=[]; self.redo_stack=[]; self.base=[]; self.token=None; self.loading_error=False
         super().__init__(context,parent)
-        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 3.1'); self.resize(1200,850)
+        self.setWindowTitle('PS Media Studio | Timeline v0.6.8 Phase 4'); self.resize(1200,850)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.track=Track(); scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(self.track); scroll.setFixedHeight(180)
         self.layout().insertWidget(2,scroll)
@@ -106,6 +106,12 @@ class TimelineStudio(AssemblyStudio):
         self.shortcuts=[]
         for key,fn in [('Space',self.toggle_audio),('Ctrl+Z',self.undo),('Ctrl+Y',self.redo),('Ctrl+S',self.save_timing)]:
             sc=QShortcut(QKeySequence(key),self); sc.activated.connect(fn); self.shortcuts.append(sc)
+        self.transition_type=QComboBox()
+        for key,label in TRANSITIONS.items(): self.transition_type.addItem(label,key)
+        self.transition_duration=QDoubleSpinBox(); self.transition_duration.setRange(.1,3); self.transition_duration.setSingleStep(.1); self.transition_duration.setValue(.5); self.transition_duration.setSuffix(' s')
+        tr=QHBoxLayout(); self.layout().insertLayout(6,tr); tr.addWidget(QLabel('Incoming transition')); tr.addWidget(self.transition_type); tr.addWidget(self.transition_duration)
+        for label,all_clips in [('Apply transition',False),('Apply to all',True)]:
+            b=QPushButton(label); b.clicked.connect(lambda checked=False,a=all_clips:self.set_transition(a)); tr.addWidget(b); self.edit_buttons.append(b)
         self.initializing=False; self.refresh()
     def refresh(self):
         if self.initializing or self.export_starting: return
@@ -124,17 +130,24 @@ class TimelineStudio(AssemblyStudio):
         self.draw()
         if self.rows:
             self.player.setSource(QUrl.fromLocalFile(str(self.audio))); self.table.selectRow(0)
+    def set_transition(self,all_clips):
+        if self.worker or self.wave_worker or self.loading_error or not self.rows: return
+        i=self.table.currentRow()
+        if not all_clips and i<=0: QMessageBox.information(self,'Transition','Select clip 2 or later. Transitions enter from the previous clip.'); return
+        self.undo_stack.append(self.rows); self.redo_stack.clear()
+        self.rows=[dict(r,transition=self.transition_type.currentData(),transition_duration=self.transition_duration.value()) if j>0 and (all_clips or j==i) else dict(r) for j,r in enumerate(self.rows)]
+        self.changed(); self.table.selectRow(max(0,i))
     def wave_ready(self,wave,error):
         self.track.wave=wave; self.track.update()
         if error: self.position.setText('Waveform unavailable')
     def wave_finished(self):
         w=self.wave_worker; self.wave_worker=None; w.deleteLater(); self.reload.setEnabled(self.worker is None); self.draw()
     def draw(self):
-        self.track.rows=self.rows; self.track.enabled_edit=not (self.worker or self.wave_worker or self.loading_error); self.track.update(); self.table.setRowCount(len(self.rows))
+        self.track.rows=self.rows; self.track.enabled_edit=not (self.worker or self.wave_worker or self.loading_error); self.track.update(); self.table.setRowCount(len(self.rows)); self.table.setColumnCount(6); self.table.setHorizontalHeaderLabels(["Scene","Start (s)","End (s)","Section","Source","Transition"])
         self.summary.setText(f"{len(self.rows)} timeline clips | {self.rows[-1]['end'] if self.rows else 0:.3f}s | {sum(r['kind']=='Motion' for r in self.rows)} motion | {sum(r['kind']=='Image' for r in self.rows)} still | {sum(r['kind']=='Placeholder' for r in self.rows)} missing")
         from PySide6.QtWidgets import QTableWidgetItem
         for i,r in enumerate(self.rows):
-            for j,v in enumerate([r['scene'],f"{r['start']:.3f}",f"{r['end']:.3f}",r['section'],r['kind']]): self.table.setItem(i,j,QTableWidgetItem(str(v)))
+            for j,v in enumerate([r['scene'],f"{r['start']:.3f}",f"{r['end']:.3f}",r['section'],r['kind'],(TRANSITIONS.get(r.get('transition','cut'),'Unknown')+f" {r.get('transition_duration',.5):.1f}s") if i and r.get('transition','cut')!='cut' else 'Cut']): self.table.setItem(i,j,QTableWidgetItem(str(v)))
         self.draft.setEnabled(bool(self.rows) and not self.loading_error and not self.dirty and self.worker is None and self.wave_worker is None)
         self.final.setEnabled(self.draft.isEnabled() and all(r['kind']=='Motion' for r in self.rows))
         self.selected(self.table.currentRow())
@@ -151,6 +164,8 @@ class TimelineStudio(AssemblyStudio):
                 if p.is_relative_to((self.root/"images").resolve()) and p.is_file(): self.thumbs[int(scene["scene"])]=p
     def change_zoom(self,t): self.track.zoom=int(t[:-1]); self.track.update_size()
     def selected(self,i,*args):
+        if hasattr(self,'transition_type') and 0<=i<len(self.rows):
+            r=self.rows[i]; self.transition_type.setCurrentIndex(max(0,self.transition_type.findData(r.get('transition','cut')))); self.transition_duration.setValue(r.get('transition_duration',.5))
         if 0<=i<len(self.rows): self.boundary.setValue(self.rows[i]['end']); self.track.position=self.track.position if self.syncing else self.rows[i]['start']; self.track.update(); self.position.setText(f'Playhead {self.track.position:.3f} s'); path=self.thumbs.get(self.rows[i]["scene"]); self.thumb.clear(); pix=QPixmap(str(path)) if path else QPixmap(); self.thumb.setPixmap(pix.scaled(240,100,Qt.KeepAspectRatio,Qt.SmoothTransformation)) if not pix.isNull() else self.thumb.setText("No approved image preview")
     def play_audio(self):
         if self.rows and not self.worker:

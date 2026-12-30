@@ -69,7 +69,7 @@ def operation(rows,i,action,at=None):
         if not r['start']+MIN_DURATION<=cut<=r['end']-MIN_DURATION: raise ValueError('Choose a split inside the clip')
         second=dict(r,instance=uuid.uuid4().hex,start=cut,offset=r.get('offset',0)+(cut-r['start']) if action=='split' else r.get('offset',0))
         if action=='insert': second.update(scene=0,section='Inserted placeholder',kind='Placeholder',path=None,offset=0.)
-        r['end']=cut; a.insert(i+1,second)
+        second['transition']='cut'; r['end']=cut; a.insert(i+1,second)
     elif action=='delete':
         if len(a)==1: raise ValueError('Cannot delete the only clip')
         # Absorb removed time into adjacent clip, preserving audio length.
@@ -92,13 +92,13 @@ def load_edit(root,token,base):
     sources={r['scene']:r for r in base}; rows=[]
     for r in data['clips']:
         n=r['scene']; source=sources[n] if n else dict(scene=0,section='Inserted placeholder',kind='Placeholder',path=None)
-        rows.append(dict(source,instance=r['instance'],start=r['start'],end=r['end'],offset=r['offset']))
+        rows.append(dict(source,instance=r['instance'],start=r['start'],end=r['end'],offset=r['offset'],transition=r.get('transition','cut'),transition_duration=r.get('transition_duration',.5)))
     return rebuild(rows,base[-1]['end'])
 
 def save_edit(root,token,rows):
     p=Path(root)/'storyboard/timeline_v2.json'; fd,name=tempfile.mkstemp(prefix='.timeline-',dir=p.parent)
     try:
         with os.fdopen(fd,'w',encoding='utf-8') as f:
-            json.dump(dict(identity=token,clips=[{k:r[k] for k in ('scene','instance','start','end','offset')} for r in rows]),f,indent=2)
+            json.dump(dict(identity=token,clips=[dict({k:r[k] for k in ('scene','instance','start','end','offset')},transition=r.get('transition','cut'),transition_duration=r.get('transition_duration',.5)) for r in rows]),f,indent=2)
         os.replace(name,p)
     finally: Path(name).unlink(missing_ok=True)
