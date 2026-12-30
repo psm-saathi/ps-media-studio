@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from character_library import ROOT
 from ai_image_dialog import GenerationDialog
 from batch_image_dialog import BatchDialog
+from image_review_dialog import ReviewDialog
 from batch_image_engine import select_jobs
 from cinematic_director import DirectorDialog
 from ai_director_dialog import AIDirectorDialog
@@ -36,7 +37,7 @@ class ImageStudio(QMainWindow):
         self.scenes = []
         self.records = {}
         self.current = None
-        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 2')
+        self.setWindowTitle('PS Media Studio | Image Studio v0.6.6 Phase 3')
         self.resize(1250, 820)
         base = QWidget(); self.setCentralWidget(base); layout = QVBoxLayout(base)
         layout.addWidget(QLabel('IMAGE STUDIO | Scene visual production', objectName='heading'))
@@ -59,6 +60,7 @@ class ImageStudio(QMainWindow):
         self.button(m, 'AI Director - full song', self.open_ai_director)
         self.button(m, 'Generate AI image', self.generate_ai)
         self.button(l, 'Batch image production', self.open_batch)
+        self.button(l, 'Image review / quality control', self.open_review)
         right = QWidget(); r = QVBoxLayout(right); split.addWidget(right)
         self.preview = QLabel('Select an image'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(280, 240); r.addWidget(self.preview, 2)
         self.variants = QListWidget(); self.variants.setIconSize(QSize(80, 60)); r.addWidget(self.variants, 1)
@@ -321,6 +323,13 @@ class ImageStudio(QMainWindow):
                 raise
             self.show_scene(self.current)
             self.statusBar().showMessage('AI director prompts saved. Existing images retained.', 5000)
+        except Exception as e: self.error(e)
+
+    def open_review(self):
+        try:
+            self.record(); self.persist()
+            ReviewDialog(self, scene_key).exec()
+            self.update_labels(); self.show_scene(self.current if self.current is not None else -1)
         except Exception as e: self.error(e)
 
     def open_batch(self):
