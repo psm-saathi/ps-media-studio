@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 from PySide6.QtCore import Qt
 from project_context import ProjectContext
+from animation_workspace import AnimationWorkspace
 from timeline_studio import TimelineStudio
 from pro_export_studio import ProExportStudio
 from publishing_studio import PublishingStudio
@@ -22,6 +23,7 @@ MODULES = [
     ('Audio Studio', 'Play audio, view waveform and detect beats.', 'audio_workspace.py'),
     ('Storyboard', 'Plan scenes from song lyrics.', 'storyboard_workspace.py'),
     ('Character Library', 'Manage consistent visual characters.', 'character_library.py'),
+    ('Animation Studio', 'Plan character shots and reference images.', 'animation_workspace.py'),
     ('Image Studio', 'Create and organize scene images.', 'image_studio.py'),
     ('Lyrics Studio', 'Import, synchronize and export multilingual subtitles.', 'lyrics_studio.py'),
     ('Timeline / Assembly', 'Edit scene timing, view waveform and assemble offline.', 'assembly_studio.py'),
@@ -38,7 +40,7 @@ class Dashboard(QMainWindow):
         self.audio = AudioWorkspace(context=self.context)
         self.storyboard = StoryboardWorkspace(self.context)
         self.images = ImageStudio(self.context)
-        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.6.8 Phase 6.3.1')
+        self.setWindowTitle('PS Media Studio | Unified Dashboard v0.6.9 Phase 1')
         self.resize(1150, 800)
         self.setMinimumSize(780, 550)
         self.setWindowIcon(QIcon(str(BRAND / 'ps-media-studio-app-icon.ico')))
@@ -70,7 +72,7 @@ class Dashboard(QMainWindow):
                 b.clicked.connect(lambda checked=False, s=script: self.launch(s))
             nav.addWidget(b)
         nav.addStretch()
-        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.6.8 Phase 6.3.1'))
+        nav.addWidget(QLabel('Prosikhyono Saathi\nVersion 0.6.9 Phase 1'))
         layout.addWidget(sidebar)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -83,7 +85,7 @@ class Dashboard(QMainWindow):
         tagline = QLabel('Create with Purpose. Communicate with Creativity. Serve with Love.')
         tagline.setWordWrap(True)
         content.addWidget(tagline)
-        content.addWidget(QLabel('9 available modules', objectName='gold'))
+        content.addWidget(QLabel('10 available modules', objectName='gold'))
         self.active = QLabel("No active project. Open or create a project.")
         self.active.setWordWrap(True)
         self.active.setTextFormat(Qt.TextFormat.PlainText)
@@ -127,6 +129,10 @@ class Dashboard(QMainWindow):
         self.active.setText(f"Active project: {data.get('title', '')} | Language: {data.get('language', '')} | Audio: {'Ready' if self.context.audio_path() else 'Not available'}")
 
     def launch(self, script):
+        if script == 'animation_workspace.py':
+            try: AnimationWorkspace(self.context,self).exec()
+            except Exception as e: QMessageBox.warning(self, 'Animation Studio', str(e))
+            return
         if script == 'publishing_studio.py':
             PublishingStudio(self.context,self).exec()
             return
